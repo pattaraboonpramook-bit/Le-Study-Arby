@@ -790,7 +790,7 @@ function libraryHTML() {
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <div class="search">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input class="input" id="search" placeholder="Search notes" value="${escapeHtml(state.search)}" />
+        <input class="input" id="search" placeholder="Search notes & content" value="${escapeHtml(state.search)}" />
       </div>
       ${state.selectMode
         ? `<button class="btn btn-ghost" id="combine-cancel">Cancel</button>`
@@ -822,8 +822,18 @@ function libraryHTML() {
       </div>`
     : "";
 
+  // Full-text search: match the title and, once note bodies are cached, the
+  // content too (the cache is the same one the Ask feature uses).
+  const q = (state.search || "").trim().toLowerCase();
+  const bodyIndex = (q && askCorpus && askCorpus.items)
+    ? new Map(askCorpus.items.map((it) => [it.id, (it.text || "").toLowerCase()]))
+    : null;
   const filtered = state.notes.filter((n) => {
-    if (state.search && !n.title.toLowerCase().includes(state.search.toLowerCase())) return false;
+    if (q) {
+      const inTitle = n.title.toLowerCase().includes(q);
+      const inBody = !!bodyIndex && bodyIndex.has(n.id) && bodyIndex.get(n.id).includes(q);
+      if (!inTitle && !inBody) return false;
+    }
     if (state.subjectFilter) {
       const s = subjectsMap[n.id] || "";
       if (state.subjectFilter === "__none__") return !s;
@@ -865,14 +875,18 @@ function wireLibrary() {
   const cg = $("#combine-go"); if (cg) cg.onclick = combineSelected;
   $$(".subj-opt").forEach((b) => (b.onclick = () => { state.subjectFilter = b.dataset.subj; renderView(); }));
   const s = $("#search");
-  if (s) s.oninput = () => {
-    state.search = s.value;
-    const grid = $("#main");
-    // re-render just the grid area without losing focus is overkill; debounce-lite:
-    const pos = s.selectionStart;
-    grid.innerHTML = libraryHTML(); wireLibrary();
-    const s2 = $("#search"); if (s2) { s2.focus(); s2.setSelectionRange(pos, pos); }
-  };
+  if (s) {
+    s.oninput = () => {
+      state.search = s.value;
+      if (s.value.trim().length >= 2) ensureSearchCorpus(); // pull note bodies for content search
+      const grid = $("#main");
+      // re-render just the grid area without losing focus is overkill; debounce-lite:
+      const pos = s.selectionStart;
+      grid.innerHTML = libraryHTML(); wireLibrary();
+      const s2 = $("#search"); if (s2) { s2.focus(); s2.setSelectionRange(pos, pos); }
+    };
+    s.onfocus = () => ensureSearchCorpus();
+  }
   $$(".note-card").forEach((c) => (c.onclick = () => {
     if (state.selectMode) {
       const id = c.dataset.id;
@@ -2582,6 +2596,26 @@ async function loadAskCorpus() {
   }));
   askCorpus = { sig, items: items.filter((it) => it.text) };
   return askCorpus.items;
+}
+
+// Lazily load note bodies so library search can match content, then re-render
+// the library grid if a content search is still active. Loads at most once per
+// change to the note set (the corpus is cached and shared with Ask).
+let searchCorpusLoading = false;
+async function ensureSearchCorpus() {
+  if (!state.notes || !state.notes.length) return;
+  if (askCorpus && askCorpus.sig === corpusSig(state.notes)) return; // already current
+  if (searchCorpusLoading) return;
+  searchCorpusLoading = true;
+  try { await loadAskCorpus(); } catch {} finally { searchCorpusLoading = false; }
+  if (state.view === "library" && (state.search || "").trim().length >= 2) {
+    const grid = $("#main");
+    if (!grid) return;
+    const wasFocused = document.activeElement === $("#search");
+    const pos = $("#search") ? $("#search").selectionStart : null;
+    grid.innerHTML = libraryHTML(); wireLibrary();
+    if (wasFocused) { const s2 = $("#search"); if (s2) { s2.focus(); if (pos != null) s2.setSelectionRange(pos, pos); } }
+  }
 }
 
 function askKeywords(q) {
