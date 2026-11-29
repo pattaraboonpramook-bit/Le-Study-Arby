@@ -416,10 +416,10 @@ function studyTabs() {
 // Grouping for the searchable field picker (presentation only; any field not
 // listed here still shows up under "Other").
 const FIELD_GROUPS = [
-  ["Health", ["medicine", "nursing", "psychology"]],
+  ["Health", ["medicine", "nursing", "psychology", "sportsscience"]],
   ["Business & Law", ["law", "finance", "economics"]],
   ["STEM", ["engineering", "cs", "math", "science"]],
-  ["Built & Visual", ["architecture", "design"]],
+  ["Arts & Applied", ["architecture", "design", "culinary"]],
   ["Humanities & Communication", ["humanities", "languages", "journalism", "education"]],
 ];
 function fieldListHTML(cur, query) {

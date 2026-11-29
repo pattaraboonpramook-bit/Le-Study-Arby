@@ -223,6 +223,16 @@ export const FIELDS = {
     lens: "Adopt the mindset of an educator. Frame material by learning objectives (Bloom's taxonomy), scaffolding and prior knowledge, likely misconceptions, checks for understanding, differentiation and feedback — always asking how to make ideas learnable and memorable.",
     tool: { key: "lessonplan", name: "Lesson plan", icon: "📒",
       system: "You are an education tutor. From the student's material, build a LESSON PLAN in GitHub-flavoured Markdown: clear learning OBJECTIVES (Bloom-aligned); assumed prior knowledge; a sequenced set of ACTIVITIES / explanations with timings; CHECKS for understanding; likely MISCONCEPTIONS and how to address them; and a short ASSESSMENT. Base everything on the material." } },
+  sportsscience: {
+    id: "sportsscience", name: "Sports Science", icon: "🏃",
+    lens: "Adopt the mindset of a sports scientist. Reason through exercise physiology (energy systems, cardiovascular and muscular adaptation), biomechanics, and training principles (overload, specificity, progression, periodisation); weigh nutrition, recovery, testing/measurement and injury prevention; link mechanism to performance.",
+    tool: { key: "training", name: "Training & adaptation", icon: "💪",
+      system: "You are a sports science tutor. From the student's material, produce a breakdown in GitHub-flavoured Markdown: the key physiological or biomechanical CONCEPT and the ADAPTATION or mechanism behind it; how it is MEASURED/tested; a sample APPLICATION (a training method, drill or protocol that targets it); and common MISTAKES or risks. Base everything on the material." } },
+  culinary: {
+    id: "culinary", name: "Culinary Arts", icon: "🍳",
+    lens: "Adopt the mindset of a chef. Reason through technique (heat control, knife skills, emulsification, the Maillard reaction) and flavour balance (salt, fat, acid, heat); respect mise en place, ratios, ingredient quality and seasonality, and food safety; taste and adjust.",
+    tool: { key: "technique", name: "Technique breakdown", icon: "🔪",
+      system: "You are a culinary arts tutor. From the student's material, produce a breakdown in GitHub-flavoured Markdown: the key TECHNIQUE or dish and the FOOD SCIENCE behind why it works; a step-by-step METHOD highlighting the critical control points (temperatures, timing, doneness); FLAVOUR-balancing notes; and common PITFALLS. Base everything on the material; include food-safety notes where relevant." } },
 };
 
 function extractJson(text) {
