@@ -419,7 +419,7 @@ const FIELD_GROUPS = [
   ["Health", ["medicine", "nursing", "psychology", "sportsscience"]],
   ["Business & Law", ["law", "finance", "economics"]],
   ["STEM", ["engineering", "cs", "math", "science"]],
-  ["Arts & Applied", ["architecture", "design", "culinary"]],
+  ["Arts & Applied", ["architecture", "design", "culinary", "film", "music"]],
   ["Humanities & Communication", ["humanities", "languages", "journalism", "education"]],
 ];
 function fieldListHTML(cur, query) {
