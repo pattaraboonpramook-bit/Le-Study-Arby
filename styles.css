@@ -315,6 +315,20 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .spec-head { font-weight: 700; font-size: 1rem; margin-bottom: 14px; }
 .spec-head span { color: var(--text-2); font-weight: 600; font-size: .85rem; }
 
+/* Exam mode */
+.exam-setup { max-width: 460px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.exam-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; font-size: .92rem; }
+.exam-row select { font: inherit; font-weight: 600; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; cursor: pointer; min-width: 140px; }
+.exam-meta { display: flex; align-items: center; gap: 10px; }
+.exam-timer { font-weight: 700; font-size: .95rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+.exam-prog { font-weight: 700; font-size: .85rem; color: var(--text-2); background: var(--surface-2);
+  border-radius: 999px; padding: 4px 11px; }
+.exam.panel { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.exam .q-opt.chosen { border-color: var(--accent); background: var(--accent-weak); color: var(--accent); }
+.exam-submit { max-width: 720px; margin: 18px auto 0; position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); }
+.exam-submit .btn { width: 100%; }
+
 .panel { animation: fade .25s ease; }
 @keyframes fade { from { opacity: 0; transform: translateY(6px); } }
 

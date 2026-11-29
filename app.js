@@ -584,6 +584,7 @@ function renderView() {
   else if (state.view === "capture") { main.innerHTML = captureHTML(); wireCapture(); }
   else if (state.view === "note") { main.innerHTML = noteHTML(); wireNote(); }
   else if (state.view === "ask") { main.innerHTML = askHTML(); wireAsk(); }
+  else if (state.view === "exam") { main.innerHTML = examViewHTML(); wireExamView(); }
   else if (state.view === "admin") { main.innerHTML = adminHTML(); wireAdmin(); }
   typesetMath(main);
 }
@@ -905,9 +906,10 @@ function openLibMenu(btn) {
   menu.className = "menu lib-menu";
   menu.id = "lib-menu";
   menu.setAttribute("role", "menu");
-  menu.innerHTML = `<button id="lm-ask">✦ Ask across notes</button>`; // Combine now has its own header button
+  menu.innerHTML = `<button id="lm-ask">✦ Ask across notes</button><button id="lm-exam">📝 Exam mode</button>`;
   btn.parentElement.appendChild(menu);
   const ask = $("#lm-ask"); if (ask) ask.onclick = () => { menu.remove(); goAsk(); };
+  const exam = $("#lm-exam"); if (exam) exam.onclick = () => { menu.remove(); goExam(); };
   setTimeout(() => document.addEventListener("click", function close(e) {
     if (menu.contains(e.target) || e.target === btn) return;
     menu.remove(); document.removeEventListener("click", close);
@@ -949,6 +951,176 @@ async function combineSelected() {
     award(10);
     openNoteObject(created);
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
+}
+
+// ── Exam mode: a timed, mixed quiz across many notes ──────────────────────────
+let examTimer = null;
+function goExam() { stopExamTimer(); state.view = "exam"; state.exam = null; render(); }
+function stopExamTimer() { if (examTimer) { clearInterval(examTimer); examTimer = null; } }
+
+function examViewHTML() {
+  if (!state.exam) return examSetupHTML();
+  if (state.exam.loading) {
+    return `<div class="page-head"><div style="display:flex;align-items:center;gap:8px"><button class="btn btn-icon btn-ghost" id="exam-back" aria-label="Back">←</button><div><h1>Exam mode</h1></div></div></div>
+      <div class="empty"><div class="spinner" style="margin:0 auto"></div><p style="margin-top:12px;color:var(--text-2)">Writing your exam…</p></div>`;
+  }
+  return examRunHTML();
+}
+
+function examSetupHTML() {
+  const subjects = [...new Set((state.notes || []).map((n) => getSubject(n.id)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const subjOpts = `<option value="">All notes</option>` + subjects.map((s) => `<option value="${escapeHtml(s)}">🏷 ${escapeHtml(s)}</option>`).join("");
+  return `<div class="page-head">
+      <div style="display:flex;align-items:center;gap:8px">
+        <button class="btn btn-icon btn-ghost" id="exam-back" aria-label="Back">←</button>
+        <div><h1>Exam mode</h1><p>A timed, mixed quiz across your notes.</p></div>
+      </div>
+    </div>
+    <div class="panel exam-setup">
+      <label class="exam-row"><span>Scope</span><select id="exam-scope">${subjOpts}</select></label>
+      <label class="exam-row"><span>Questions</span><select id="exam-count"><option>10</option><option selected>20</option><option>30</option></select></label>
+      <label class="exam-row"><span>Time limit</span><select id="exam-time"><option value="0">None</option><option value="10">10 min</option><option value="20" selected>20 min</option><option value="30">30 min</option><option value="45">45 min</option></select></label>
+      <label class="exam-row"><span>Difficulty</span><select id="exam-diff"><option>Easy</option><option selected>Medium</option><option>Hard</option></select></label>
+      <button class="btn btn-primary" id="exam-start" style="margin-top:8px;width:100%">Start exam</button>
+      <p style="color:var(--muted);font-size:.82rem;margin-top:10px">Questions are generated fresh from the notes in scope — one Gemini call. Needs notes that have content.</p>
+    </div>`;
+}
+
+function examScopeNotes(subject) {
+  const notes = state.notes || [];
+  return subject ? notes.filter((n) => getSubject(n.id) === subject) : notes;
+}
+
+async function startExam() {
+  const subject = $("#exam-scope")?.value || "";
+  const count = Math.max(5, Math.min(40, parseInt($("#exam-count")?.value, 10) || 20));
+  const minutes = parseInt($("#exam-time")?.value, 10) || 0;
+  const difficulty = $("#exam-diff")?.value || "Medium";
+  const scopeNotes = examScopeNotes(subject);
+  if (!scopeNotes.length) { toast("No notes in that scope.", "error"); return; }
+  if (!hasGeminiKey() && !(await ensureKey())) return;
+  state.exam = { loading: true, scopeLabel: subject || "All notes" };
+  render();
+  try {
+    const corpus = await loadAskCorpus();
+    const byId = new Map(corpus.map((it) => [it.id, it.text]));
+    const parts = [];
+    for (const n of scopeNotes) { const t = byId.get(n.id); if (t) parts.push(`# ${n.title}\n${t}`); }
+    const source = parts.join("\n\n").slice(0, 60000);
+    if (!source.trim()) throw new Error("Those notes have no content to examine yet.");
+    const result = await aiGenerate("quiz", { source, count, difficulty });
+    const questions = (Array.isArray(result) ? result : []).filter(
+      (q) => q && q.question && Array.isArray(q.options) && q.options.length >= 2
+        && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.options.length);
+    if (!questions.length) throw new Error("No questions were generated. Try again.");
+    state.exam = { questions, answers: {}, done: false, score: 0, startedAt: Date.now(), timeLimitMs: minutes * 60000, scopeLabel: subject || "All notes" };
+    render();
+  } catch (err) { toast(err.message, "error"); state.exam = null; render(); }
+}
+
+function examTimeLeftMs() {
+  if (!state.exam || !state.exam.timeLimitMs) return Infinity;
+  return state.exam.startedAt + state.exam.timeLimitMs - Date.now();
+}
+function examTimeLeftStr() {
+  const ms = examTimeLeftMs();
+  if (ms === Infinity) return "";
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+function startExamTimer() {
+  stopExamTimer();
+  if (!state.exam || !state.exam.timeLimitMs || state.exam.done) return;
+  examTimer = setInterval(() => {
+    const el = $("#exam-timer");
+    if (!el) { stopExamTimer(); return; }
+    el.textContent = examTimeLeftStr();
+    if (examTimeLeftMs() <= 0) { stopExamTimer(); toast("Time's up — exam submitted.", ""); finishExam(); }
+  }, 1000);
+}
+
+function examCardHTML(qq, qi) {
+  const ex = state.exam;
+  const sel = ex.answers[qi];
+  const opts = qq.options.map((opt, oi) => {
+    let cls = "q-opt", tick = String.fromCharCode(65 + oi);
+    if (ex.done) {
+      if (oi === qq.answer) { cls += " correct"; tick = "✓"; }
+      else if (oi === sel) { cls += " wrong"; tick = "✕"; }
+    } else if (oi === sel) { cls += " chosen"; }
+    return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${ex.done ? "disabled" : ""}><span class="tick">${tick}</span><span>${escapeHtml(opt)}</span></button>`;
+  }).join("");
+  const explain = ex.done
+    ? `<div class="q-explain ${sel === qq.answer ? "ok" : "no"}"><div>${qq.explanation ? `${sel === qq.answer ? "✓ Correct. " : "✗ "}${escapeHtml(qq.explanation)}` : (sel === qq.answer ? "✓ Correct." : "✗ Not quite.")}</div></div>`
+    : "";
+  return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(qq.question)}</div><div class="q-opts">${opts}</div>${explain}</div>`;
+}
+
+function examRunHTML() {
+  const ex = state.exam;
+  const q = ex.questions;
+  const answered = Object.keys(ex.answers).length;
+  const header = `<div class="page-head">
+      <div style="display:flex;align-items:center;gap:8px">
+        <button class="btn btn-icon btn-ghost" id="exam-back" aria-label="Back">←</button>
+        <div><h1>Exam${ex.done ? " — results" : ""}</h1><p>${escapeHtml(ex.scopeLabel)} · ${q.length} questions</p></div>
+      </div>
+      ${ex.done ? "" : `<div class="exam-meta">${ex.timeLimitMs ? `<span class="exam-timer" id="exam-timer">${examTimeLeftStr()}</span>` : ""}<span class="exam-prog">${answered}/${q.length}</span></div>`}
+    </div>`;
+  const cards = q.map((qq, qi) => examCardHTML(qq, qi)).join("");
+  let footer;
+  if (ex.done) {
+    const pct = Math.round(ex.score / q.length * 100);
+    footer = `<div class="quiz-score"><div class="num">${ex.score}/${q.length}</div>
+      <p style="color:var(--text-2);margin:6px 0 14px">${pct >= 70 ? "Strong work." : pct >= 50 ? "Keep reviewing the misses above." : "Review the explanations and try again."} (${pct}%)</p>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        <button class="btn btn-primary btn-sm" id="exam-again">↻ New exam</button>
+        <button class="btn btn-outline btn-sm" id="exam-tolib">Back to notes</button>
+      </div></div>`;
+  } else {
+    footer = `<div class="exam-submit"><button class="btn btn-primary" id="exam-submit">Submit exam · ${answered}/${q.length} answered</button></div>`;
+  }
+  return header + `<div class="panel exam">${cards}</div>` + footer;
+}
+
+function updateExamProgress() {
+  const n = Object.keys(state.exam.answers).length, tot = state.exam.questions.length;
+  const prog = $(".exam-prog"); if (prog) prog.textContent = `${n}/${tot}`;
+  const sub = $("#exam-submit"); if (sub) sub.textContent = `Submit exam · ${n}/${tot} answered`;
+}
+
+function finishExam() {
+  const ex = state.exam;
+  if (!ex || ex.done) return;
+  stopExamTimer();
+  ex.score = ex.questions.reduce((s, q, i) => s + (ex.answers[i] === q.answer ? 1 : 0), 0);
+  ex.done = true;
+  render();
+  if (ex.questions.length && ex.score / ex.questions.length >= 0.7) confetti();
+  award(5 + ex.score * 2);
+}
+
+function wireExamView() {
+  const back = $("#exam-back"); if (back) back.onclick = () => { stopExamTimer(); goLibrary(); };
+  if (!state.exam) { const st = $("#exam-start"); if (st) st.onclick = startExam; return; } // setup
+  if (state.exam.loading) return;
+  if (!state.exam.done) {
+    $$(".exam .q-opt").forEach((b) => (b.onclick = () => {
+      const qi = +b.dataset.q;
+      state.exam.answers[qi] = +b.dataset.o;
+      $$(`.exam .q-opt[data-q="${qi}"]`).forEach((x) => x.classList.toggle("chosen", +x.dataset.o === state.exam.answers[qi]));
+      updateExamProgress();
+    }));
+    const sub = $("#exam-submit"); if (sub) sub.onclick = () => {
+      const n = Object.keys(state.exam.answers).length, tot = state.exam.questions.length;
+      if (n < tot && !window.confirm(`You've answered ${n} of ${tot}. Submit anyway?`)) return;
+      finishExam();
+    };
+    startExamTimer();
+  } else {
+    const again = $("#exam-again"); if (again) again.onclick = goExam;
+    const tolib = $("#exam-tolib"); if (tolib) tolib.onclick = () => { stopExamTimer(); goLibrary(); };
+  }
 }
 
 // ── Admin panel (admins only; RLS enforces this on the server too) ───────────
