@@ -74,10 +74,13 @@ create table if not exists public.notes (
   notes_md    text default '',
   flashcards  jsonb not null default '[]'::jsonb,
   quiz        jsonb not null default '[]'::jsonb,
+  review      jsonb not null default '{}'::jsonb,  -- spaced-repetition data (mastery + schedule), synced across devices
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
 create index if not exists notes_user_updated_idx on public.notes (user_id, updated_at desc);
+-- Migration for databases created before the review column existed (idempotent):
+alter table public.notes add column if not exists review jsonb not null default '{}'::jsonb;
 
 create table if not exists public.chat_messages (
   id         uuid primary key default gen_random_uuid(),
@@ -89,9 +92,26 @@ create table if not exists public.chat_messages (
 );
 create index if not exists chat_note_idx on public.chat_messages (note_id, created_at asc);
 
+-- Bump updated_at on edits — but NOT when only the spaced-repetition `review`
+-- data changed, so reviewing flashcards doesn't reorder the library or churn
+-- the search cache.
 create or replace function public.touch_updated_at()
 returns trigger language plpgsql as $$
-begin new.updated_at = now(); return new; end; $$;
+begin
+  if new.review is distinct from old.review
+     and new.title       is not distinct from old.title
+     and new.notes_md    is not distinct from old.notes_md
+     and new.transcript  is not distinct from old.transcript
+     and new.flashcards  is not distinct from old.flashcards
+     and new.quiz        is not distinct from old.quiz
+     and new.source_type is not distinct from old.source_type
+     and new.source_ref  is not distinct from old.source_ref then
+    new.updated_at = old.updated_at; -- review-only change: leave the timestamp alone
+    return new;
+  end if;
+  new.updated_at = now();
+  return new;
+end; $$;
 drop trigger if exists notes_touch_updated_at on public.notes;
 create trigger notes_touch_updated_at before update on public.notes
   for each row execute function public.touch_updated_at();

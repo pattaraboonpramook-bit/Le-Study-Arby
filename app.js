@@ -537,10 +537,41 @@ function applyCardGrade(noteId, idx, grade) {
   const sched = getSched(noteId);
   sched[idx] = nextSchedule(sched[idx], grade, Date.now());
   setSched(noteId, sched);
+  syncReviewUp(noteId); // mirror to the account (cloud mode)
   return { cur, nextLvl };
 }
 // Fresh deck: clear both mastery and schedule for a note.
-function resetCardMemory(noteId) { setSRS(noteId, {}); setSched(noteId, {}); }
+function resetCardMemory(noteId) { setSRS(noteId, {}); setSched(noteId, {}); syncReviewUp(noteId); }
+
+// ── Cross-device sync for review data (cloud mode only) ──────────────────────
+// The fast path stays in localStorage; this layer mirrors {srs, sched, updated}
+// into the note's `review` column (which already syncs via Supabase). Last-write-
+// wins per note by timestamp; local progress is uploaded the first time a note is
+// opened or reviewed after this ships.
+const localUpdated = (id) => { try { return parseInt(localStorage.getItem("recall_srvup_" + id), 10) || 0; } catch { return 0; } };
+const setLocalUpdated = (id, ts) => { try { localStorage.setItem("recall_srvup_" + id, String(ts)); } catch {} };
+const reviewUpTimers = {};
+function syncReviewUp(id) {
+  if (backend !== "cloud" || !id) return;
+  setLocalUpdated(id, Date.now()); // mark dirty immediately
+  clearTimeout(reviewUpTimers[id]);
+  reviewUpTimers[id] = setTimeout(() => {
+    const review = { srs: getSRS(id), sched: getSched(id), updated: localUpdated(id) };
+    updateNote(id, { review }).catch(() => {}); // fire-and-forget; next grade retries
+  }, 700);
+}
+function syncReviewDown(note) {
+  if (backend !== "cloud" || !note) return;
+  const cloud = note.review || null;
+  const localHas = Object.keys(getSRS(note.id)).length || Object.keys(getSched(note.id)).length;
+  if (cloud && typeof cloud.updated === "number" && cloud.updated > localUpdated(note.id)) {
+    setSRS(note.id, cloud.srs || {});
+    setSched(note.id, cloud.sched || {});
+    setLocalUpdated(note.id, cloud.updated);
+  } else if ((!cloud || !cloud.updated) && localHas) {
+    syncReviewUp(note.id); // cloud empty but we have local progress -> migrate it up
+  }
+}
 // Human-friendly "when next due".
 function relDue(ts) {
   const ms = ts - Date.now();
@@ -1198,6 +1229,7 @@ async function loadReviewQueue() {
   let nextDue = Infinity;
   fulls.forEach((full, k) => {
     if (!full) return;
+    syncReviewDown(full); // adopt newer review progress from the account
     const fc = full.flashcards || [];
     if (!fc.length) return;
     const sched = getSched(full.id);
@@ -1904,6 +1936,7 @@ async function openNote(id) {
 }
 
 function openNoteObject(note) {
+  syncReviewDown(note); // adopt any newer review progress from the account first
   state.current = note;
   state.view = "note";
   state.noteTab = "notes";
