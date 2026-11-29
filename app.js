@@ -56,6 +56,7 @@ const state = {
   linkUrl: "",              // URL for the Web-link capture mode
   images: [],               // picked photos for the Photo capture mode
   files: [],                // picked files (PDF/text) for the Files capture mode
+  audio: null,              // picked audio recording for the Audio capture mode
   fc: { order: [], i: 0, flipped: false },
   quiz: { answers: {} },
   chat: null,               // loaded lazily
@@ -1012,8 +1013,8 @@ function wireAdmin() {
 // ── Capture ──────────────────────────────────────────────────────────────────
 function captureHTML() {
   const mode = state.captureMode;
-  const seg = ["record", "paste", "youtube", "image", "file", "link"].map((m) =>
-    `<button data-mode="${m}" class="${m === mode ? "active" : ""}">${{ record: "🎙 Record", paste: "📄 Paste", youtube: "▶ YouTube", image: "📷 Photo", file: "📎 Files", link: "🔗 Web link" }[m]}</button>`).join("");
+  const seg = ["record", "paste", "youtube", "image", "file", "link", "audio"].map((m) =>
+    `<button data-mode="${m}" class="${m === mode ? "active" : ""}">${{ record: "🎙 Record", paste: "📄 Paste", youtube: "▶ YouTube", image: "📷 Photo", file: "📎 Files", link: "🔗 Web link", audio: "🎧 Audio" }[m]}</button>`).join("");
 
   let body = "";
   if (mode === "record") {
@@ -1063,12 +1064,25 @@ function captureHTML() {
         placeholder="https://en.wikipedia.org/wiki/Photosynthesis" value="${escapeHtml(state.linkUrl || "")}" />
       <p style="color:var(--muted);margin:10px 0 4px;font-size:.9rem">Paste an article, documentation page, or blog post and press <strong>Read &amp; make notes</strong>. Recall fetches the page, reads it, and turns it into clean study notes.</p>
       <p style="color:var(--muted);margin:2px 0 0;font-size:.82rem">The page is fetched through a reader service, so only use public pages — not anything behind a login or paywall. Some sites block automated reading; if one does, open it and use <strong>Paste</strong> instead.</p>`;
+  } else if (mode === "audio") {
+    const a = state.audio;
+    body = `<label class="dropzone" id="audiodrop">
+        <input type="file" id="audio-input" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac,.flac" hidden />
+        <div class="dz-ic">🎧</div>
+        <div class="dz-main">Tap to add a recording</div>
+        <div class="dz-sub">An audio file of a lecture or study session (.mp3, .m4a, .wav…). I'll transcribe it and turn it into notes. Best under ~20&nbsp;min.</div>
+      </label>
+      ${a ? `<div class="filelist"><div class="filechip"><span class="fc-ic">🎧</span><span class="fc-name">${escapeHtml(a.name)}</span><span class="fc-size">${fmtSize(a.size)}</span><button class="filerm" id="audio-rm" title="Remove" aria-label="Remove">✕</button></div></div>` : ""}`;
   }
 
   const canTurbo = state.transcript.trim().length > 0 || mode === "paste" || mode === "youtube"
     || (mode === "image" && state.images.length > 0) || (mode === "file" && state.files.length > 0)
-    || (mode === "link" && (state.linkUrl || "").trim().length > 0);
-  const turboLabel = mode === "youtube" ? "✺ Make lesson" : (mode === "image" || mode === "file") ? "✺ Read & make notes" : mode === "link" ? "✺ Read & make notes" : "✺ Turbo it";
+    || (mode === "link" && (state.linkUrl || "").trim().length > 0)
+    || (mode === "audio" && !!state.audio);
+  const turboLabel = mode === "youtube" ? "✺ Make lesson"
+    : mode === "audio" ? "✺ Transcribe & make notes"
+    : (mode === "image" || mode === "file" || mode === "link") ? "✺ Read & make notes"
+    : "✺ Turbo it";
   return `<div class="capture">
     <div class="note-head" style="margin-bottom:18px">
       <button class="btn btn-icon btn-ghost" id="back" aria-label="Back">←</button>
@@ -1101,9 +1115,14 @@ function wireCapture() {
 
   const fileInput = $("#file-input");
   if (fileInput) fileInput.onchange = () => { addFiles(fileInput.files); fileInput.value = ""; };
-  $$(".filerm").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); state.files.splice(+b.dataset.i, 1); renderView(); }));
+  $$(".filerm[data-i]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); state.files.splice(+b.dataset.i, 1); renderView(); }));
   const driveBtn = $("#drive-btn");
   if (driveBtn) driveBtn.onclick = importFromDrive;
+
+  const audioInput = $("#audio-input");
+  if (audioInput) audioInput.onchange = () => { addAudio(audioInput.files); audioInput.value = ""; };
+  const audioRm = $("#audio-rm");
+  if (audioRm) audioRm.onclick = (e) => { e.preventDefault(); e.stopPropagation(); state.audio = null; renderView(); };
 
   const linkUrl = $("#link-url");
   if (linkUrl) {
@@ -1174,6 +1193,21 @@ function readFileAsText(file) {
     r.onload = () => resolve(String(r.result || ""));
     r.readAsText(file);
   });
+}
+
+// Audio recording for the Audio capture mode. Gemini reads it inline, so we cap
+// the size well under its ~20 MB inline-request limit (base64 inflates ~33%).
+const AUDIO_MAX_BYTES = 18 * 1024 * 1024;
+async function addAudio(fileList) {
+  const f = [...(fileList || [])].find((x) => x.type.startsWith("audio/") || /\.(mp3|m4a|wav|ogg|aac|flac|mp4|aiff?)$/i.test(x.name));
+  if (!f) { toast("That doesn't look like an audio file.", "error"); return; }
+  if (f.size > AUDIO_MAX_BYTES) { toast(`That recording is ${fmtSize(f.size)} — too big to read inline (max ${fmtSize(AUDIO_MAX_BYTES)}). Try a shorter clip or a lower bitrate.`, "error"); return; }
+  busy(true, "Loading your recording…");
+  try {
+    const data = await readFileAsBase64(f);
+    state.audio = { name: f.name, mime: f.type || "audio/mpeg", data, size: f.size };
+    renderView();
+  } catch { toast("Couldn't read that audio file.", "error"); } finally { busy(false); }
 }
 async function addFiles(fileList) {
   const files = [...(fileList || [])];
@@ -1439,6 +1473,9 @@ async function runTurbo() {
   } else if (mode === "image") {
     if (!state.images.length) { toast("Add at least one photo first.", "error"); return; }
     task = "image"; payload = { images: state.images.map((i) => ({ mime: i.mime, data: i.data })) }; busyLabel = "Reading your photos…";
+  } else if (mode === "audio") {
+    if (!state.audio) { toast("Add a recording first.", "error"); return; }
+    task = "audio"; payload = { audio: { mime: state.audio.mime, data: state.audio.data } }; busyLabel = "Transcribing your recording…";
   } else if (isYouTube) {
     const manual = ($("#yt-manual")?.value || "").trim();
     const url = ($("#yt-url")?.value || "").trim();
@@ -1469,11 +1506,12 @@ async function runTurbo() {
   // (with the faster alternative) instead of cycling the quick-task phrases.
   if (task === "video") busyNoteSet("Watching the video — this can take a minute or two for longer clips. Tip: pasting the transcript is much faster.");
   if (task === "document") busyNoteSet("Reading your file — a long PDF can take a minute.");
+  if (task === "audio") busyNoteSet("Listening to your recording — a longer clip can take a minute or two.");
   try {
     const notes_md = await aiGenerate(task, payload);
     const note = await createNote({
       title: titleFromMarkdown(notes_md, state.ytTitle || "Untitled note"),
-      source_type: mode === "file" ? "file" : mode === "image" ? "image" : mode === "link" ? "link" : isYouTube ? "youtube" : (mode === "record" ? "record" : "paste"),
+      source_type: mode === "file" ? "file" : mode === "image" ? "image" : mode === "link" ? "link" : mode === "audio" ? "audio" : isYouTube ? "youtube" : (mode === "record" ? "record" : "paste"),
       source_ref: state.sourceRef || null,
       transcript,
       notes_md,
@@ -1481,7 +1519,7 @@ async function runTurbo() {
       quiz: [],
     });
     // reset capture state
-    state.transcript = ""; state.sourceRef = null; state.ytTitle = ""; state.ytManual = ""; state.ytStatus = ""; state.images = []; state.files = []; state.linkUrl = "";
+    state.transcript = ""; state.sourceRef = null; state.ytTitle = ""; state.ytManual = ""; state.ytStatus = ""; state.images = []; state.files = []; state.linkUrl = ""; state.audio = null;
     openNoteObject(note);
     toast(praise(), "success");
     confetti();

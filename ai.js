@@ -1,6 +1,6 @@
 // ai.js — client-side AI calls via Google Gemini (free tier).
 // Calls the Gemini API directly from the browser using the key in ai-config.js.
-// Tasks: notes | lesson | flashcards | quiz | chat | quizchat | ask | merge | specialist | document | image
+// Tasks: notes | lesson | flashcards | quiz | chat | quizchat | ask | merge | specialist | document | image | audio
 // Field specialties (lens + signature tool) live in FIELDS, applied via payload.field.
 import { GEMINI_MODEL } from "./ai-config.js";
 
@@ -122,6 +122,7 @@ const TASKS = {
   notes:      { system: NOTES_SYSTEM,      max_tokens: 8000, json: false },
   image:      { system: NOTES_SYSTEM,      max_tokens: 8000, json: false },
   document:   { system: NOTES_SYSTEM,      max_tokens: 8000, json: false },
+  audio:      { system: NOTES_SYSTEM,      max_tokens: 8000, json: false },
   translate:  { system: "",                max_tokens: 8000, json: false },
   merge:      { system: MERGE_SYSTEM,      max_tokens: 8000, json: false },
   advanced:   { system: ADVANCED_SYSTEM,   max_tokens: 6000, json: true },
@@ -399,6 +400,15 @@ function buildBody(task, payload, cfg) {
     };
   }
 
+  if (task === "audio") {
+    // Gemini listens to an uploaded recording (lecture/study session).
+    const a = payload?.audio || {};
+    const parts = [];
+    if (a.data) parts.push({ inline_data: { mime_type: a.mime || "audio/mpeg", data: a.data } });
+    parts.push({ text: "This is an audio recording of a lecture or study session. Transcribe it accurately, then turn it into clean, organised study notes following the system instructions. If parts are inaudible, do your best and don't invent content." });
+    return { system_instruction: { parts: [{ text: cfg.system }] }, contents: [{ role: "user", parts }], generationConfig };
+  }
+
   if (task === "specialist") {
     // The system prompt is the selected field's signature tool.
     const f = FIELDS[payload?.field];
@@ -450,8 +460,8 @@ function tuneCall(task) {
   if (task === "video") {
     return { timeoutMs: 180_000, attemptsPrimary: 1, attemptsFallback: 1, maxModels: 3 };
   }
-  if (task === "document") {
-    // PDFs can run to many pages — give them room, but don't burn quota on many retries.
+  if (task === "document" || task === "audio") {
+    // PDFs / recordings can be long — give them room, but don't burn quota on many retries.
     return { timeoutMs: 120_000, attemptsPrimary: 2, attemptsFallback: 1, maxModels: 3 };
   }
   if (task === "merge") {
