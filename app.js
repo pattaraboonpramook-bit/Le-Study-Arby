@@ -585,6 +585,7 @@ function renderView() {
   else if (state.view === "note") { main.innerHTML = noteHTML(); wireNote(); }
   else if (state.view === "ask") { main.innerHTML = askHTML(); wireAsk(); }
   else if (state.view === "exam") { main.innerHTML = examViewHTML(); wireExamView(); }
+  else if (state.view === "today") { main.innerHTML = todayViewHTML(); wireTodayView(); }
   else if (state.view === "admin") { main.innerHTML = adminHTML(); wireAdmin(); }
   typesetMath(main);
 }
@@ -717,6 +718,7 @@ function topbarHTML() {
         <span class="xp-ring" style="--pct:${info.pct}"><span class="xp-lvl">Lv ${info.level}</span></span>
         <span class="xp-streak">🔥 ${state.streak}</span>
       </button>
+      <button class="btn btn-icon btn-ghost" id="today-btn" title="Daily review" aria-label="Daily review">📅</button>
       <button class="btn btn-icon btn-ghost" id="theme-btn" title="Toggle theme" aria-label="Toggle theme">${themeIcon}</button>
       <div class="menu-wrap">
         <button class="avatar" id="avatar-btn" aria-label="Account">${escapeHtml(initial)}</button>
@@ -727,6 +729,7 @@ function topbarHTML() {
 
 function wireTopbar() {
   $("#brand").onclick = goLibrary;
+  const today = $("#today-btn"); if (today) today.onclick = goToday;
   $("#theme-btn").onclick = toggleTheme;
   const xp = $("#xp-chip"); if (xp) xp.onclick = openStats;
   const avatar = $("#avatar-btn");
@@ -1121,6 +1124,135 @@ function wireExamView() {
     const again = $("#exam-again"); if (again) again.onclick = goExam;
     const tolib = $("#exam-tolib"); if (tolib) tolib.onclick = () => { stopExamTimer(); goLibrary(); };
   }
+}
+
+// ── Daily Review ("Today"): cross-note flashcard review + weak spots ──────────
+function goToday() {
+  stopExamTimer();
+  state.view = "today";
+  state.today = { loading: true, queue: [], i: 0, flipped: false, started: false, weak: [] };
+  render();
+  (async () => {
+    let queue = [], weak = [];
+    try { queue = await loadReviewQueue(); weak = weakQuizNotes(); } catch {}
+    if (state.view !== "today") return;
+    state.today = { loading: false, queue, i: 0, flipped: false, started: false, weak };
+    render();
+  })();
+}
+
+// Collect every not-yet-mastered flashcard across all notes, weakest first.
+async function loadReviewQueue() {
+  const notes = state.notes || [];
+  const fulls = await Promise.all(notes.map((m) => getNote(m.id).catch(() => null)));
+  const cards = [];
+  fulls.forEach((full, k) => {
+    if (!full) return;
+    const fc = full.flashcards || [];
+    if (!fc.length) return;
+    const srs = getSRS(full.id);
+    fc.forEach((c, idx) => {
+      if (!c || !c.front) return;
+      const lvl = srs[idx] || 0;
+      if (lvl < SRS_MASTERED) cards.push({ noteId: full.id, title: full.title || notes[k].title || "Untitled", index: idx, front: c.front, back: c.back, level: lvl });
+    });
+  });
+  return cards.sort((a, b) => a.level - b.level);
+}
+
+// Notes whose most recent quiz attempt was below 70%.
+function weakQuizNotes() {
+  return (state.notes || []).map((n) => {
+    const h = getQuizHist(n.id);
+    if (!h.length) return null;
+    const last = h[h.length - 1];
+    if (!last.total) return null;
+    const pct = Math.round(last.score / last.total * 100);
+    return pct < 70 ? { id: n.id, title: n.title, pct, score: last.score, total: last.total } : null;
+  }).filter(Boolean).sort((a, b) => a.pct - b.pct);
+}
+
+function todayViewHTML() {
+  const t = state.today || {};
+  const header = `<div class="page-head">
+      <div style="display:flex;align-items:center;gap:8px">
+        <button class="btn btn-icon btn-ghost" id="today-back" aria-label="Back">←</button>
+        <div><h1>Today${state.streak >= 2 ? ` <span class="streak">🔥 ${state.streak}</span>` : ""}</h1><p>Your daily review</p></div>
+      </div>
+    </div>`;
+  if (t.loading) return header + `<div class="empty"><div class="spinner" style="margin:0 auto"></div><p style="margin-top:12px;color:var(--text-2)">Gathering what to review…</p></div>`;
+
+  const queue = t.queue || [];
+  const noteCount = new Set(queue.map((c) => c.noteId)).size;
+  let reviewBlock;
+  if (!queue.length) {
+    reviewBlock = `<div class="panel today-done"><div class="big">✅</div><h3>Nothing to review — you're on top of it!</h3><p>Generate flashcards on your notes, or come back after studying more.</p></div>`;
+  } else if (!t.started) {
+    reviewBlock = `<div class="panel today-start">
+      <div class="today-count">🎴 ${queue.length} card${queue.length === 1 ? "" : "s"} to review${noteCount ? ` across ${noteCount} note${noteCount === 1 ? "" : "s"}` : ""}</div>
+      <p style="color:var(--text-2);margin:8px 0 16px">Weakest cards first, pulled from every note. Rate each honestly to update your mastery.</p>
+      <button class="btn btn-primary" id="review-start">Start review →</button>
+    </div>`;
+  } else if (t.i >= queue.length) {
+    reviewBlock = `<div class="panel today-done"><div class="big">🎉</div><h3>Review complete!</h3><p>You went through ${queue.length} card${queue.length === 1 ? "" : "s"}. Mastery updated.</p>
+      <button class="btn btn-outline btn-sm" id="review-restart" style="margin-top:12px">Review again</button></div>`;
+  } else {
+    const card = queue[t.i];
+    reviewBlock = `<div class="panel fc-stage${t.flipped ? " flipped" : ""}">
+      <div class="fc-progress">Card ${t.i + 1} of ${queue.length} · <span class="fc-src">from “${escapeHtml(card.title)}”</span></div>
+      <div class="flashcard ${t.flipped ? "flipped" : ""}" id="review-card">
+        <div class="flashcard-inner">
+          <div class="fc-face fc-front"><div><div class="kicker">Question</div><div class="body">${escapeHtml(card.front)}</div></div></div>
+          <div class="fc-face fc-back"><div><div class="kicker">Answer</div><div class="body">${escapeHtml(card.back)}</div></div></div>
+        </div>
+      </div>
+      <div class="fc-hint">Tap the card to reveal the answer</div>
+      <div class="fc-rate">
+        <span class="fc-rate-label">How well did you know it?</span>
+        <div class="fc-rate-btns">
+          <button class="fc-rate-btn again" data-rate="again">Again</button>
+          <button class="fc-rate-btn good" data-rate="good">Good</button>
+          <button class="fc-rate-btn easy" data-rate="easy">Easy</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  const weak = t.weak || [];
+  const weakBlock = weak.length ? `<div class="today-section"><h2 class="today-h">Weak spots</h2>
+    <div class="weak-list">${weak.map((w) => `<button class="weak-item" data-id="${w.id}"><span class="weak-title">${escapeHtml(w.title)}</span><span class="weak-score">${w.score}/${w.total} · ${w.pct}%</span></button>`).join("")}</div>
+    <p class="today-hint">Your last quiz on these was under 70% — open one to re-study or retake.</p></div>` : "";
+
+  return header + reviewBlock + weakBlock;
+}
+
+function reviewRate(rate) {
+  const t = state.today;
+  const card = t && t.queue[t.i];
+  if (!card) return;
+  const srs = getSRS(card.noteId);
+  const cur = srs[card.index] || 0;
+  const next = rate === "again" ? 0 : rate === "easy" ? Math.min(5, cur + 2) : Math.min(5, cur + 1);
+  srs[card.index] = next;
+  setSRS(card.noteId, srs);
+  if (cur < SRS_MASTERED && next >= SRS_MASTERED) award(2);
+  t.i++;
+  t.flipped = false;
+  render();
+  if (t.i >= t.queue.length) confetti();
+}
+
+function wireTodayView() {
+  const back = $("#today-back"); if (back) back.onclick = goLibrary;
+  const start = $("#review-start"); if (start) start.onclick = () => { state.today.started = true; state.today.i = 0; state.today.flipped = false; render(); };
+  const restart = $("#review-restart"); if (restart) restart.onclick = () => goToday();
+  const card = $("#review-card"); if (card) card.onclick = () => {
+    state.today.flipped = !state.today.flipped;
+    $("#review-card").classList.toggle("flipped");
+    const stage = $(".fc-stage"); if (stage) stage.classList.toggle("flipped");
+  };
+  $$(".fc-rate-btn").forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); reviewRate(b.dataset.rate); }));
+  $$(".weak-item").forEach((b) => (b.onclick = () => openNote(b.dataset.id)));
 }
 
 // ── Admin panel (admins only; RLS enforces this on the server too) ───────────
