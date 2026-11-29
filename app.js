@@ -2386,6 +2386,7 @@ function flashTabHTML() {
     </div>
     <div style="text-align:center;margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
       <button class="btn btn-outline btn-sm" id="regen-fc">↻ Regenerate deck</button>
+      <button class="btn btn-outline btn-sm" id="export-anki">⬇ Anki</button>
       <button class="btn btn-ghost btn-sm" id="reset-fc">Reset progress</button>
     </div>
   </div>`;
@@ -2408,12 +2409,27 @@ function wireFlash() {
     state.fc = { order: o, i: 0, flipped: false }; renderNotePanel();
   };
   $("#regen-fc").onclick = () => generateFlashcards();
+  const ea = $("#export-anki"); if (ea) ea.onclick = exportAnki;
   const rp = $("#reset-fc"); if (rp) rp.onclick = () => {
     if (!window.confirm("Reset your mastery and review schedule for this deck?")) return;
     resetCardMemory(state.current.id);
     state.fc = { order: srsOrder(state.current.id, state.current.flashcards || []), i: 0, flipped: false };
     renderNotePanel();
   };
+}
+
+// Export this deck as an Anki-importable CSV (Anki: File → Import → map the two
+// columns to Front / Back). The #directives pre-configure Anki's importer.
+function exportAnki() {
+  const n = state.current;
+  const cards = n.flashcards || [];
+  if (!cards.length) { toast("No flashcards to export yet.", "error"); return; }
+  const esc = (s) => `"${String(s || "").replace(/\r?\n+/g, " ").replace(/"/g, '""').trim()}"`;
+  const body = cards.map((c) => `${esc(c.front)},${esc(c.back)}`).join("\n");
+  const deck = String(n.title || "Recall").replace(/[\r\n]+/g, " ").trim() || "Recall";
+  const content = `#separator:Comma\n#html:false\n#deck:${deck}\n${body}\n`;
+  downloadText(content, safeName(n.title) + "-anki.csv", "text/csv");
+  toast(`Exported ${cards.length} card${cards.length === 1 ? "" : "s"} for Anki ✓`, "success");
 }
 // Rate the current card (spaced repetition): raises/lowers its mastery level,
 // persists it, and moves on. Weak cards float to the front next session.
