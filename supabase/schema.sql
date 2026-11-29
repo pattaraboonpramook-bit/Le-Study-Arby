@@ -96,7 +96,7 @@ create index if not exists chat_note_idx on public.chat_messages (note_id, creat
 -- data changed, so reviewing flashcards doesn't reorder the library or churn
 -- the search cache.
 create or replace function public.touch_updated_at()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql as $fn$
 begin
   if new.review is distinct from old.review
      and new.title       is not distinct from old.title
@@ -111,7 +111,8 @@ begin
   end if;
   new.updated_at = now();
   return new;
-end; $$;
+end;
+$fn$;
 drop trigger if exists notes_touch_updated_at on public.notes;
 create trigger notes_touch_updated_at before update on public.notes
   for each row execute function public.touch_updated_at();
