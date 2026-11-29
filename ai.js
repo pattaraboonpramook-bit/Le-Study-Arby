@@ -243,6 +243,16 @@ export const FIELDS = {
     lens: "Adopt the mindset of a musician and music theorist. Reason through melody, harmony (chords, progressions, keys), rhythm and metre, form and structure, timbre and instrumentation, and expression; connect theory to how the music actually sounds and feels.",
     tool: { key: "musictheory", name: "Theory breakdown", icon: "🎼",
       system: "You are a music tutor. From the student's material, produce a breakdown in GitHub-flavoured Markdown: the KEY and scale/mode; the HARMONY (main chords and progressions) and MELODY; RHYTHM and metre; the FORM/structure; and notable TECHNIQUES or instrumentation — each tied to its musical effect. Use correct terminology and base everything on the material." } },
+  veterinary: {
+    id: "veterinary", name: "Veterinary", icon: "🐾",
+    lens: "Adopt the mindset of a veterinarian. Reason through animal patient care across species: signalment, history and exam → differential diagnosis → diagnostics → treatment; weigh species differences in anatomy, physiology and pharmacology, zoonotic risk and animal welfare, and clear owner communication.",
+    tool: { key: "vetcase", name: "Clinical workup", icon: "🩺",
+      system: "You are a veterinary tutor. From the student's material, build a clinical CASE WORKUP in GitHub-flavoured Markdown: the signalment and PRESENTATION; a prioritised DIFFERENTIAL diagnosis; a DIAGNOSTIC plan; TREATMENT and management; and SPECIES-SPECIFIC considerations (plus any zoonotic or welfare notes). Base everything on the material; do not invent clinical values." } },
+  marinebiology: {
+    id: "marinebiology", name: "Marine Biology", icon: "🌊",
+    lens: "Adopt the mindset of a marine biologist. Reason through organism adaptations to the marine environment (salinity, pressure, temperature, light zones), taxonomy, ecology and food webs, oceanography, and conservation; ground claims in field and lab evidence.",
+    tool: { key: "marine", name: "Species & ecosystem", icon: "🐠",
+      system: "You are a marine biology tutor. From the student's material, produce a breakdown in GitHub-flavoured Markdown: the organism's key ADAPTATIONS and niche; its ROLE in the ecosystem and food web; the ENVIRONMENTAL factors and threats that affect it; and CONSERVATION considerations. Base everything on the material." } },
 };
 
 function extractJson(text) {
