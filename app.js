@@ -506,6 +506,53 @@ function srsOrder(id, cards) {
   return cards.map((_, i) => i).sort((a, b) => (srs[a] || 0) - (srs[b] || 0));
 }
 
+// True spaced-repetition scheduler (SM-2-lite), stored per note alongside the
+// mastery levels above: { [cardIndex]: { reps, interval(days), ease, due(ms) } }.
+// A card with no entry is "new" and due immediately. Daily Review shows due
+// cards; a grade grows (or resets) the interval so reviews spread out over time.
+const DAY_MS = 86400000;
+const getSched = (id) => { try { return JSON.parse(localStorage.getItem("recall_sched_" + id) || "{}") || {}; } catch { return {}; } };
+const setSched = (id, map) => { try { localStorage.setItem("recall_sched_" + id, JSON.stringify(map)); } catch {} };
+function cardDue(sched, idx, now) { const s = sched[idx]; return !s || !s.due || s.due <= now; }
+function nextSchedule(prev, grade, now) {
+  let { reps = 0, interval = 0, ease = 2.5 } = prev || {};
+  if (grade === "again") {
+    return { reps: 0, interval: 0, ease: Math.max(1.3, ease - 0.2), due: now + 10 * 60 * 1000 }; // ~10 min
+  }
+  if (grade === "easy") {
+    interval = reps === 0 ? 2 : Math.max(1, Math.round(interval * ease * 1.3));
+    ease = Math.min(3.0, ease + 0.1);
+  } else { // "good"
+    interval = reps === 0 ? 1 : reps === 1 ? 3 : Math.max(1, Math.round(interval * ease));
+  }
+  return { reps: reps + 1, interval, ease, due: now + interval * DAY_MS };
+}
+// Apply a grade to one card: updates BOTH the mastery level (for the deck's
+// "Mastered" count) and the spaced-repetition schedule (for Daily Review).
+function applyCardGrade(noteId, idx, grade) {
+  const srs = getSRS(noteId);
+  const cur = srs[idx] || 0;
+  const nextLvl = grade === "again" ? 0 : grade === "easy" ? Math.min(5, cur + 2) : Math.min(5, cur + 1);
+  srs[idx] = nextLvl; setSRS(noteId, srs);
+  const sched = getSched(noteId);
+  sched[idx] = nextSchedule(sched[idx], grade, Date.now());
+  setSched(noteId, sched);
+  return { cur, nextLvl };
+}
+// Fresh deck: clear both mastery and schedule for a note.
+function resetCardMemory(noteId) { setSRS(noteId, {}); setSched(noteId, {}); }
+// Human-friendly "when next due".
+function relDue(ts) {
+  const ms = ts - Date.now();
+  if (ms <= 0) return "now";
+  const mins = Math.round(ms / 60000);
+  if (mins < 60) return `in ${mins} min`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `in ${hrs} h`;
+  const days = Math.round(hrs / 24);
+  return days <= 1 ? "tomorrow" : `in ${days} days`;
+}
+
 // Quiz attempt history, per note: [{ at, score, total }]. Per-device.
 const getQuizHist = (id) => { try { return JSON.parse(localStorage.getItem("recall_quizhist_" + id) || "[]") || []; } catch { return []; } };
 function pushQuizHist(id, score, total) {
@@ -1133,31 +1180,38 @@ function goToday() {
   state.today = { loading: true, queue: [], i: 0, flipped: false, started: false, weak: [] };
   render();
   (async () => {
-    let queue = [], weak = [];
-    try { queue = await loadReviewQueue(); weak = weakQuizNotes(); } catch {}
+    let queue = [], weak = [], nextDue = Infinity;
+    try { const r = await loadReviewQueue(); queue = r.queue; nextDue = r.nextDue; weak = weakQuizNotes(); } catch {}
     if (state.view !== "today") return;
-    state.today = { loading: false, queue, i: 0, flipped: false, started: false, weak };
+    state.today = { loading: false, queue, nextDue, i: 0, flipped: false, started: false, weak };
     render();
   })();
 }
 
-// Collect every not-yet-mastered flashcard across all notes, weakest first.
+// Collect every flashcard DUE across all notes (new cards are due immediately),
+// most-overdue first, plus the earliest upcoming due time for the empty state.
 async function loadReviewQueue() {
+  const now = Date.now();
   const notes = state.notes || [];
   const fulls = await Promise.all(notes.map((m) => getNote(m.id).catch(() => null)));
   const cards = [];
+  let nextDue = Infinity;
   fulls.forEach((full, k) => {
     if (!full) return;
     const fc = full.flashcards || [];
     if (!fc.length) return;
-    const srs = getSRS(full.id);
+    const sched = getSched(full.id);
     fc.forEach((c, idx) => {
       if (!c || !c.front) return;
-      const lvl = srs[idx] || 0;
-      if (lvl < SRS_MASTERED) cards.push({ noteId: full.id, title: full.title || notes[k].title || "Untitled", index: idx, front: c.front, back: c.back, level: lvl });
+      if (cardDue(sched, idx, now)) {
+        const due = sched[idx] && sched[idx].due ? sched[idx].due : 0;
+        cards.push({ noteId: full.id, title: full.title || notes[k].title || "Untitled", index: idx, front: c.front, back: c.back, due });
+      } else if (sched[idx] && sched[idx].due) {
+        nextDue = Math.min(nextDue, sched[idx].due);
+      }
     });
   });
-  return cards.sort((a, b) => a.level - b.level);
+  return { queue: cards.sort((a, b) => a.due - b.due), nextDue };
 }
 
 // Notes whose most recent quiz attempt was below 70%.
@@ -1186,11 +1240,13 @@ function todayViewHTML() {
   const noteCount = new Set(queue.map((c) => c.noteId)).size;
   let reviewBlock;
   if (!queue.length) {
-    reviewBlock = `<div class="panel today-done"><div class="big">✅</div><h3>Nothing to review — you're on top of it!</h3><p>Generate flashcards on your notes, or come back after studying more.</p></div>`;
+    const when = (t.nextDue && t.nextDue !== Infinity) ? relDue(t.nextDue) : null;
+    reviewBlock = `<div class="panel today-done"><div class="big">✅</div><h3>All caught up — nothing due!</h3>
+      <p>${when ? `Your next cards are due <strong>${when}</strong>.` : "Generate flashcards on your notes, then come back to review them on schedule."}</p></div>`;
   } else if (!t.started) {
     reviewBlock = `<div class="panel today-start">
-      <div class="today-count">🎴 ${queue.length} card${queue.length === 1 ? "" : "s"} to review${noteCount ? ` across ${noteCount} note${noteCount === 1 ? "" : "s"}` : ""}</div>
-      <p style="color:var(--text-2);margin:8px 0 16px">Weakest cards first, pulled from every note. Rate each honestly to update your mastery.</p>
+      <div class="today-count">🎴 ${queue.length} card${queue.length === 1 ? "" : "s"} due${noteCount ? ` across ${noteCount} note${noteCount === 1 ? "" : "s"}` : ""}</div>
+      <p style="color:var(--text-2);margin:8px 0 16px">Most-overdue first, pulled from every note. Rate each honestly — the interval grows when you know it and resets when you don't.</p>
       <button class="btn btn-primary" id="review-start">Start review →</button>
     </div>`;
   } else if (t.i >= queue.length) {
@@ -1198,6 +1254,9 @@ function todayViewHTML() {
       <button class="btn btn-outline btn-sm" id="review-restart" style="margin-top:12px">Review again</button></div>`;
   } else {
     const card = queue[t.i];
+    const prev = getSched(card.noteId)[card.index];
+    const good = nextSchedule(prev, "good", Date.now());
+    const easy = nextSchedule(prev, "easy", Date.now());
     reviewBlock = `<div class="panel fc-stage${t.flipped ? " flipped" : ""}">
       <div class="fc-progress">Card ${t.i + 1} of ${queue.length} · <span class="fc-src">from “${escapeHtml(card.title)}”</span></div>
       <div class="flashcard ${t.flipped ? "flipped" : ""}" id="review-card">
@@ -1210,9 +1269,9 @@ function todayViewHTML() {
       <div class="fc-rate">
         <span class="fc-rate-label">How well did you know it?</span>
         <div class="fc-rate-btns">
-          <button class="fc-rate-btn again" data-rate="again">Again</button>
-          <button class="fc-rate-btn good" data-rate="good">Good</button>
-          <button class="fc-rate-btn easy" data-rate="easy">Easy</button>
+          <button class="fc-rate-btn again" data-rate="again">Again<span class="fc-rate-when">&lt;10m</span></button>
+          <button class="fc-rate-btn good" data-rate="good">Good<span class="fc-rate-when">${good.interval}d</span></button>
+          <button class="fc-rate-btn easy" data-rate="easy">Easy<span class="fc-rate-when">${easy.interval}d</span></button>
         </div>
       </div>
     </div>`;
@@ -1230,12 +1289,8 @@ function reviewRate(rate) {
   const t = state.today;
   const card = t && t.queue[t.i];
   if (!card) return;
-  const srs = getSRS(card.noteId);
-  const cur = srs[card.index] || 0;
-  const next = rate === "again" ? 0 : rate === "easy" ? Math.min(5, cur + 2) : Math.min(5, cur + 1);
-  srs[card.index] = next;
-  setSRS(card.noteId, srs);
-  if (cur < SRS_MASTERED && next >= SRS_MASTERED) award(2);
+  const { cur, nextLvl } = applyCardGrade(card.noteId, card.index, rate); // mastery + SR schedule
+  if (cur < SRS_MASTERED && nextLvl >= SRS_MASTERED) award(2);
   t.i++;
   t.flipped = false;
   render();
@@ -2321,8 +2376,8 @@ function wireFlash() {
   };
   $("#regen-fc").onclick = () => generateFlashcards();
   const rp = $("#reset-fc"); if (rp) rp.onclick = () => {
-    if (!window.confirm("Reset your mastery progress for this deck?")) return;
-    setSRS(state.current.id, {});
+    if (!window.confirm("Reset your mastery and review schedule for this deck?")) return;
+    resetCardMemory(state.current.id);
     state.fc = { order: srsOrder(state.current.id, state.current.flashcards || []), i: 0, flipped: false };
     renderNotePanel();
   };
@@ -2335,12 +2390,8 @@ function rateCard(rate) {
   if (!cards.length) return;
   const order = state.fc.order.length ? state.fc.order : cards.map((_, i) => i);
   const idx = order[state.fc.i];
-  const srs = getSRS(n.id);
-  const cur = srs[idx] || 0;
-  const next = rate === "again" ? 0 : rate === "easy" ? Math.min(5, cur + 2) : Math.min(5, cur + 1);
-  srs[idx] = next;
-  setSRS(n.id, srs);
-  if (cur < SRS_MASTERED && next >= SRS_MASTERED) award(2); // first time this card is mastered
+  const { cur, nextLvl } = applyCardGrade(n.id, idx, rate); // updates mastery + SR schedule
+  if (cur < SRS_MASTERED && nextLvl >= SRS_MASTERED) award(2); // first time this card is mastered
   state.fc.i = (state.fc.i + 1) % cards.length;
   state.fc.flipped = false;
   renderNotePanel();
@@ -2353,7 +2404,7 @@ async function generateFlashcards() {
     const cards = (Array.isArray(result) ? result : []).filter((c) => c && c.front && c.back);
     if (!cards.length) throw new Error("No cards were generated. Try again.");
     await patchNote({ flashcards: cards });
-    setSRS(n.id, {}); // fresh deck — reset mastery
+    resetCardMemory(n.id); // fresh deck — reset mastery + schedule
     state.fc = { order: cards.map((_, i) => i), i: 0, flipped: false };
     renderNotePanel();
     award(6); markTool("flashcards");

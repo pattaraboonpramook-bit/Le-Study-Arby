@@ -461,7 +461,8 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .fc-stage.flipped .fc-hint { display: none; }
 .fc-rate-label { font-size: .82rem; color: var(--text-2); font-weight: 600; }
 .fc-rate-btns { display: inline-flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.fc-rate-btn { padding: 9px 20px; border-radius: 999px; font-weight: 700; font-size: .85rem; border: 1px solid var(--border); background: var(--surface); transition: .15s; }
+.fc-rate-btn { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.15; padding: 8px 20px; border-radius: 16px; font-weight: 700; font-size: .85rem; border: 1px solid var(--border); background: var(--surface); transition: .15s; }
+.fc-rate-when { font-size: .64rem; font-weight: 600; opacity: .62; margin-top: 2px; }
 .fc-rate-btn:hover { transform: translateY(-1px); }
 .fc-rate-btn.again { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
 .fc-rate-btn.good { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
