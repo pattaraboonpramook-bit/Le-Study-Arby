@@ -418,7 +418,7 @@ function studyTabs() {
 const FIELD_GROUPS = [
   ["Health", ["medicine", "nursing", "psychology", "sportsscience", "veterinary"]],
   ["Business & Law", ["law", "finance", "economics"]],
-  ["STEM", ["engineering", "cs", "math", "science", "marinebiology"]],
+  ["STEM", ["engineering", "cs", "math", "science", "marinebiology", "aerospace", "environmental"]],
   ["Arts & Applied", ["architecture", "design", "culinary", "film", "music"]],
   ["Humanities & Communication", ["humanities", "languages", "journalism", "education"]],
 ];

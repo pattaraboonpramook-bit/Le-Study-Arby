@@ -253,6 +253,16 @@ export const FIELDS = {
     lens: "Adopt the mindset of a marine biologist. Reason through organism adaptations to the marine environment (salinity, pressure, temperature, light zones), taxonomy, ecology and food webs, oceanography, and conservation; ground claims in field and lab evidence.",
     tool: { key: "marine", name: "Species & ecosystem", icon: "🐠",
       system: "You are a marine biology tutor. From the student's material, produce a breakdown in GitHub-flavoured Markdown: the organism's key ADAPTATIONS and niche; its ROLE in the ecosystem and food web; the ENVIRONMENTAL factors and threats that affect it; and CONSERVATION considerations. Base everything on the material." } },
+  aerospace: {
+    id: "aerospace", name: "Aerospace", icon: "🚀",
+    lens: "Adopt the mindset of an aerospace engineer. Reason from first principles through aerodynamics (lift, drag, flow), propulsion, orbital mechanics, structures and materials under extreme loads, control systems and thermodynamics; state assumptions, track units, and respect safety margins.",
+    tool: { key: "flight", name: "Flight analysis", icon: "✈️",
+      system: "You are an aerospace tutor. From the student's material, produce an analysis in GitHub-flavoured Markdown: the governing PRINCIPLE(s) (aerodynamic, propulsive, orbital or structural); the key EQUATION(s) with assumptions and units; a short WORKED example or scenario; and the TRADE-OFFS, constraints and safety considerations. Use LaTeX ($…$) for math and base everything on the material." } },
+  environmental: {
+    id: "environmental", name: "Environmental Science", icon: "🌱",
+    lens: "Adopt the mindset of an environmental scientist. Think in systems across ecosystems, biogeochemical cycles, climate, pollution, resources and sustainability; weigh evidence, data and models; connect human impact to mitigation and policy.",
+    tool: { key: "impact", name: "System & impact", icon: "🌍",
+      system: "You are an environmental science tutor. From the student's material, produce a breakdown in GitHub-flavoured Markdown: the key SYSTEM or process (e.g. a cycle or interaction); the human and environmental IMPACTS; the EVIDENCE/data behind it; and the MITIGATION or policy options with their trade-offs. Base everything on the material." } },
 };
 
 function extractJson(text) {
