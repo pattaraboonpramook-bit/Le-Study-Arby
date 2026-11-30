@@ -707,21 +707,39 @@ function wireGate() {
 // ── Auth ─────────────────────────────────────────────────────────────────────
 function authHTML() {
   const signup = state.authMode === "signup";
-  return `<div class="auth"><div class="auth-card">
-    <div class="auth-logo"><div class="mark">✺</div></div>
-    <h1>${signup ? "Create your account" : "Welcome back"}</h1>
-    <p class="sub">Lectures in — notes, flashcards & quizzes out. Let's make it stick.</p>
-    <form id="auth-form">
-      <input class="input" type="email" id="email" placeholder="you@school.edu" autocomplete="email" required />
-      <input class="input" type="password" id="password" placeholder="Password (min 6 chars)" autocomplete="${signup ? "new-password" : "current-password"}" minlength="6" required />
-      <button class="btn btn-primary" type="submit" style="margin-top:6px">${signup ? "Sign up" : "Sign in"}</button>
-      ${signup || backend !== "cloud" ? "" : `<button type="button" class="toggle auth-forgot" id="auth-forgot">Forgot password?</button>`}
-      <div class="row">
-        <span style="color:var(--text-2)">${signup ? "Already have an account?" : "New here?"}</span>
-        <button type="button" class="toggle" id="auth-toggle">${signup ? "Sign in" : "Create one"}</button>
+  const feats = [
+    ["📝", "Notes from anything", "A lecture, PDF, photo, or YouTube link — cleaned up in seconds."],
+    ["🎴", "Flashcards & quizzes", "Made for you automatically, with spaced repetition built in."],
+    ["🎙", "Podcasts & teach-back", "Hear your notes, or explain them back and get scored."],
+    ["🎓", "Tuned to your subject", "A study lens for 24 fields — medicine to languages."],
+  ];
+  return `<div class="auth auth-split">
+    <div class="auth-wrap">
+      <aside class="auth-brand">
+        <div class="auth-logo"><div class="mark">✺</div><span class="auth-wordmark">Recall</span></div>
+        <h2 class="auth-pitch">Turn lectures into things you'll actually <em>remember</em>.</h2>
+        <p class="auth-pitch-sub">Your AI study companion — made with classmates, for classmates.</p>
+        ${signup ? `<ul class="auth-feats">
+          ${feats.map(([ic, t, d]) => `<li><span class="af-ic">${ic}</span><span class="af-tx"><strong>${t}</strong><span class="af-d">${d}</span></span></li>`).join("")}
+        </ul>
+        <p class="auth-brand-foot">Free for our class · installs like an app · works offline</p>` : ""}
+      </aside>
+      <div class="auth-card">
+        <h1>${signup ? "Create your account" : "Welcome back"}</h1>
+        <p class="sub">${signup ? "One account syncs your notes across every device." : "Pick up right where you left off."}</p>
+        <form id="auth-form">
+          <input class="input" type="email" id="email" placeholder="you@school.edu" autocomplete="email" required />
+          <input class="input" type="password" id="password" placeholder="Password (min 6 chars)" autocomplete="${signup ? "new-password" : "current-password"}" minlength="6" required />
+          <button class="btn btn-primary" type="submit" style="margin-top:6px">${signup ? "Sign up" : "Sign in"}</button>
+          ${signup || backend !== "cloud" ? "" : `<button type="button" class="toggle auth-forgot" id="auth-forgot">Forgot password?</button>`}
+          <div class="row">
+            <span style="color:var(--text-2)">${signup ? "Already have an account?" : "New here?"}</span>
+            <button type="button" class="toggle" id="auth-toggle">${signup ? "Sign in" : "Create one"}</button>
+          </div>
+        </form>
       </div>
-    </form>
-  </div></div>`;
+    </div>
+  </div>`;
 }
 
 function wireAuth() {

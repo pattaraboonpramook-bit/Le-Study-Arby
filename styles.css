@@ -181,6 +181,38 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .auth-forgot { align-self: center; font-size: .86rem; margin-top: 2px; }
 .field-label { font-size: 0.82rem; font-weight: 600; color: var(--text-2); margin-bottom: -4px; }
 
+/* ── Auth (Warm Editorial welcome) — two panels: pitch + form ── */
+.auth-split { padding: clamp(16px, 4vw, 40px); }
+.auth-wrap { display: grid; grid-template-columns: 1.04fr 0.96fr; width: min(940px, 96vw);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 26px; box-shadow: var(--shadow-lg); overflow: hidden; }
+.auth-brand { padding: clamp(28px, 4vw, 46px); display: flex; flex-direction: column; gap: 14px;
+  border-right: 1px solid var(--border);
+  background:
+    radial-gradient(120% 82% at 0% 0%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 58%),
+    linear-gradient(162deg, color-mix(in srgb, var(--accent) 13%, var(--surface)), color-mix(in srgb, var(--accent-2) 9%, var(--surface))); }
+.auth-brand .auth-logo { margin-bottom: 4px; }
+.auth-wordmark { font-family: var(--font-display); font-optical-sizing: auto; font-weight: 600; font-size: 1.5rem; letter-spacing: -0.01em; }
+.auth-pitch { font-family: var(--font-display); font-optical-sizing: auto; font-weight: 500;
+  font-size: clamp(1.5rem, 2.6vw, 2.05rem); line-height: 1.14; letter-spacing: -0.02em; color: var(--text); }
+.auth-pitch em { font-style: italic; color: var(--accent); }
+.auth-pitch-sub { color: var(--text-2); font-size: .96rem; margin-top: -2px; }
+.auth-feats { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.auth-feats li { display: flex; gap: 12px; align-items: flex-start; }
+.af-ic { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-content: center; font-size: 1rem;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid var(--border); }
+.af-tx { display: flex; flex-direction: column; }
+.af-tx strong { font-weight: 700; font-size: .92rem; }
+.af-d { color: var(--text-2); font-size: .84rem; line-height: 1.42; }
+.auth-brand-foot { margin-top: auto; color: var(--muted); font-size: .78rem; padding-top: 12px; }
+.auth-split .auth-card { width: auto; border: none; border-radius: 0; box-shadow: none; background: transparent;
+  padding: clamp(28px, 4vw, 46px); display: flex; flex-direction: column; justify-content: center; }
+.auth-split .auth-card h1 { margin-top: 0; }
+@media (max-width: 760px) {
+  .auth-wrap { grid-template-columns: 1fr; width: min(440px, 94vw); }
+  .auth-brand { border-right: none; border-bottom: 1px solid var(--border); gap: 12px; padding-bottom: clamp(20px, 5vw, 28px); }
+  .auth-split .auth-card { padding-top: clamp(22px, 5vw, 30px); }
+}
+
 .setup-note { width: min(560px, 92vw); background: var(--surface); border: 1px solid var(--border);
   border-radius: 18px; padding: 28px; box-shadow: var(--shadow); }
 .setup-note code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-size: 0.86em; }
