@@ -987,10 +987,11 @@ function openLibMenu(btn) {
   menu.className = "menu lib-menu";
   menu.id = "lib-menu";
   menu.setAttribute("role", "menu");
-  menu.innerHTML = `<button id="lm-ask">✦ Ask across notes</button><button id="lm-exam">📝 Exam mode</button>`;
+  menu.innerHTML = `<button id="lm-ask">✦ Ask across notes</button><button id="lm-exam">📝 Exam mode</button><button id="lm-anki">⬇ Export all to Anki</button>`;
   btn.parentElement.appendChild(menu);
   const ask = $("#lm-ask"); if (ask) ask.onclick = () => { menu.remove(); goAsk(); };
   const exam = $("#lm-exam"); if (exam) exam.onclick = () => { menu.remove(); goExam(); };
+  const anki = $("#lm-anki"); if (anki) anki.onclick = () => { menu.remove(); exportAnkiAll(); };
   setTimeout(() => document.addEventListener("click", function close(e) {
     if (menu.contains(e.target) || e.target === btn) return;
     menu.remove(); document.removeEventListener("click", close);
@@ -2418,18 +2419,50 @@ function wireFlash() {
   };
 }
 
+// Convert our LaTeX ($…$, $$…$$) to Anki's MathJax delimiters so math renders.
+function ankiMath(s) {
+  return String(s || "")
+    .replace(/\$\$([^$]+?)\$\$/g, (_, m) => `\\[${m}\\]`)
+    .replace(/\$([^$\n]+?)\$/g, (_, m) => `\\(${m}\\)`);
+}
+const ankiEsc = (s) => `"${ankiMath(s).replace(/\r?\n+/g, " ").replace(/"/g, '""').trim()}"`;
+const ankiDeckName = (title) => String(title || "Untitled").replace(/[\r\n]+/g, " ").replace(/::/g, "-").trim() || "Untitled";
+
 // Export this deck as an Anki-importable CSV (Anki: File → Import → map the two
 // columns to Front / Back). The #directives pre-configure Anki's importer.
 function exportAnki() {
   const n = state.current;
   const cards = n.flashcards || [];
   if (!cards.length) { toast("No flashcards to export yet.", "error"); return; }
-  const esc = (s) => `"${String(s || "").replace(/\r?\n+/g, " ").replace(/"/g, '""').trim()}"`;
-  const body = cards.map((c) => `${esc(c.front)},${esc(c.back)}`).join("\n");
-  const deck = String(n.title || "Recall").replace(/[\r\n]+/g, " ").trim() || "Recall";
-  const content = `#separator:Comma\n#html:false\n#deck:${deck}\n${body}\n`;
+  const body = cards.map((c) => `${ankiEsc(c.front)},${ankiEsc(c.back)}`).join("\n");
+  const content = `#separator:Comma\n#html:false\n#deck:${ankiDeckName(n.title)}\n${body}\n`;
   downloadText(content, safeName(n.title) + "-anki.csv", "text/csv");
   toast(`Exported ${cards.length} card${cards.length === 1 ? "" : "s"} for Anki ✓`, "success");
+}
+
+// Export EVERY note's deck into one CSV; each note becomes a sub-deck under
+// "Recall" via Anki's deck-column directive.
+async function exportAnkiAll() {
+  const notes = state.notes || [];
+  if (!notes.length) { toast("No notes to export.", "error"); return; }
+  busy(true, "Gathering your decks…");
+  try {
+    const fulls = await Promise.all(notes.map((m) => getNote(m.id).catch(() => null)));
+    const rows = [];
+    let total = 0, decks = 0;
+    fulls.forEach((full, k) => {
+      if (!full) return;
+      const cards = full.flashcards || [];
+      if (!cards.length) return;
+      decks++;
+      const deck = "Recall::" + ankiDeckName(full.title || notes[k].title);
+      cards.forEach((c) => { rows.push(`${ankiEsc(deck)},${ankiEsc(c.front)},${ankiEsc(c.back)}`); total++; });
+    });
+    if (!rows.length) { toast("None of your notes have flashcards yet.", "error"); return; }
+    const content = `#separator:Comma\n#html:false\n#notetype:Basic\n#deck column:1\n${rows.join("\n")}\n`;
+    downloadText(content, "recall-all-anki.csv", "text/csv");
+    toast(`Exported ${total} cards from ${decks} deck${decks === 1 ? "" : "s"} ✓`, "success");
+  } catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
 // Rate the current card (spaced repetition): raises/lowers its mastery level,
 // persists it, and moves on. Weak cards float to the front next session.
