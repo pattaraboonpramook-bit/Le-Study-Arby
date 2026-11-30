@@ -368,6 +368,17 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .note-wrap.has-field .quiz-score .num { color: var(--spine); }
 /* Main Points: the numbered bullets take the field hue (darkened for white ink). */
 .note-wrap.has-field .mp-num { background: color-mix(in srgb, var(--spine) 86%, #000); color: #fff; }
+/* Difficulty / count control pills: the active pill's label takes the field hue
+   (mixed toward text so light hues stay legible on the paper pill). */
+.note-wrap.has-field .diff-opt.active,
+.note-wrap.has-field .num-opt.active { color: color-mix(in srgb, var(--spine) 80%, var(--text)); }
+/* Podcast: speaker A wears the field hue, speaker B a muted sibling of it so the
+   two voices stay distinct; the playing line glows in the field colour. */
+.note-wrap.has-field .pod-line.a .pod-who { color: var(--spine); }
+.note-wrap.has-field .pod-line.b .pod-who { color: color-mix(in srgb, var(--spine) 52%, var(--muted)); }
+.note-wrap.has-field .pod-line.speaking {
+  background: color-mix(in srgb, var(--spine) 12%, transparent);
+  border-color: color-mix(in srgb, var(--spine) 45%, var(--border)); }
 .field-trigger .caret { font-size: .7em; opacity: .7; }
 .field-picker { position: absolute; top: calc(100% + 6px); left: 0; z-index: 200; width: 272px; max-width: 86vw;
   background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg);
