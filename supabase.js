@@ -150,3 +150,11 @@ export async function clearChat(noteId) {
   const { error } = await supabase.from("chat_messages").delete().eq("note_id", noteId);
   if (error) throw error;
 }
+
+// ── Share links ──────────────────────────────────────────────────────────────
+// Fetch a note by its share token (works for anyone, incl. logged-out viewers).
+export async function getSharedNote(token) {
+  const { data, error } = await supabase.rpc("get_shared_note", { token });
+  if (error) throw error;
+  return (Array.isArray(data) && data[0]) || null;
+}

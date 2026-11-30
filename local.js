@@ -19,6 +19,8 @@ export async function signOut() { /* stay signed in in local mode */ }
 // Local mode has no passwords (single device, auto-signed-in).
 export async function resetPassword() { throw new Error("Password reset isn't available in local mode."); }
 export async function updatePassword() { throw new Error("Password reset isn't available in local mode."); }
+// Sharing needs the cloud backend (no server to serve a public link from).
+export async function getSharedNote() { throw new Error("Sharing needs the cloud backend."); }
 
 // ── Profiles (local mode is single-user: always an approved member) ──────────
 export async function getProfile() { return { id: LOCAL_USER.id, email: LOCAL_USER.email, role: "member" }; }

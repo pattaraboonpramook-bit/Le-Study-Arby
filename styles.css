@@ -347,6 +347,21 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
   border-radius: 999px; padding: 4px 11px; white-space: nowrap; }
 .today-hint { font-size: .82rem; color: var(--muted); margin-top: 10px; }
 
+/* Share links */
+.btn-icon.sharing { color: var(--accent); background: var(--accent-weak); }
+.share-link { display: flex; gap: 8px; align-items: center; }
+.share-link .input { flex: 1; font-size: .82rem; }
+.shared-wrap { max-width: 760px; margin: 0 auto; padding: 0 16px calc(40px + env(safe-area-inset-bottom)); min-height: 100dvh; }
+.shared-top { display: flex; align-items: center; justify-content: space-between; padding: 18px 0;
+  padding-top: calc(18px + env(safe-area-inset-top)); }
+.shared-note { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: clamp(20px, 4vw, 40px); box-shadow: var(--shadow); }
+.shared-badge { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .03em;
+  color: var(--accent); background: var(--accent-weak); border-radius: 999px; padding: 5px 12px; margin-bottom: 16px; }
+.shared-title { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.5rem, 4vw, 2.1rem);
+  letter-spacing: -0.02em; margin-bottom: 18px; }
+.shared-foot { text-align: center; color: var(--muted); font-size: .82rem; margin-top: 24px; }
+
 .panel { animation: fade .25s ease; }
 @keyframes fade { from { opacity: 0; transform: translateY(6px); } }
 

@@ -79,8 +79,10 @@ create table if not exists public.notes (
   updated_at  timestamptz not null default now()
 );
 create index if not exists notes_user_updated_idx on public.notes (user_id, updated_at desc);
--- Migration for databases created before the review column existed (idempotent):
-alter table public.notes add column if not exists review jsonb not null default '{}'::jsonb;
+-- Migrations for databases created before these columns existed (idempotent):
+alter table public.notes add column if not exists review   jsonb not null default '{}'::jsonb;
+alter table public.notes add column if not exists share_id  uuid;  -- null = private; set = read-only shareable
+create index if not exists notes_share_idx on public.notes (share_id);
 
 create table if not exists public.chat_messages (
   id         uuid primary key default gen_random_uuid(),
@@ -144,6 +146,25 @@ create policy "chat_insert" on public.chat_messages
 drop policy if exists "chat_delete" on public.chat_messages;
 create policy "chat_delete" on public.chat_messages
   for delete using (auth.uid() = user_id and public.is_approved());
+
+-- ── SHARE LINKS (read-only, token-gated) ─────────────────────────────────────
+-- A note's owner sets share_id to a random UUID to share it. Reading a shared
+-- note goes ONLY through this SECURITY DEFINER function: you must supply the
+-- exact token, so shared notes can't be listed or enumerated (an open RLS SELECT
+-- policy would let anyone dump every shared note). Returns safe fields only — no
+-- user_id, email, or source_ref.
+create or replace function public.get_shared_note(token uuid)
+returns table (
+  id uuid, title text, source_type text, notes_md text, transcript text,
+  flashcards jsonb, quiz jsonb, created_at timestamptz, updated_at timestamptz
+) language sql security definer stable set search_path = public as $fn$
+  select id, title, source_type, notes_md, transcript, flashcards, quiz, created_at, updated_at
+  from public.notes
+  where token is not null and share_id = token
+  limit 1;
+$fn$;
+revoke all on function public.get_shared_note(uuid) from public;
+grant execute on function public.get_shared_note(uuid) to anon, authenticated;
 
 -- ═════════════════════════════════════════════════════════════════════════════
 -- ⚑ MAKE YOURSELF ADMIN (do this once):

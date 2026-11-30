@@ -5,7 +5,7 @@ import {
   signIn, signUp, signOut, getUser, onAuthChange, resetPassword, updatePassword,
   getProfile, listUsers, setUserRole,
   listNotes, getNote, createNote, updateNote, deleteNote,
-  listChat, addChat,
+  listChat, addChat, getSharedNote,
 } from "./store.js";
 import { generate, hasGeminiKey, getGeminiKey, setGeminiKey, getLang, setLang, onAiStatus, FIELDS } from "./ai.js";
 import { GOOGLE_CLIENT_ID, GOOGLE_API_KEY } from "./drive-config.js";
@@ -1973,6 +1973,7 @@ function noteHTML() {
     <div class="note-head">
       <button class="btn btn-icon btn-ghost" id="back" aria-label="Back">←</button>
       <h1 id="note-title">${escapeHtml(n.title)}</h1>
+      ${backend === "cloud" ? `<button class="btn btn-icon btn-ghost${n.share_id ? " sharing" : ""}" id="share-note" title="${n.share_id ? "Shared — manage link" : "Share (read-only link)"}" aria-label="Share">🔗</button>` : ""}
       <button class="btn btn-icon btn-ghost" id="rename" title="Rename" aria-label="Rename">✎</button>
       <button class="btn btn-icon btn-ghost btn-danger" id="delete" title="Delete" aria-label="Delete">🗑</button>
     </div>
@@ -1992,6 +1993,7 @@ function noteHTML() {
 
 function wireNote() {
   $("#back").onclick = goLibrary;
+  const shn = $("#share-note"); if (shn) shn.onclick = openShareDialog;
   $("#rename").onclick = renameNote;
   $("#delete").onclick = removeNote;
   const sub = $("#note-subject");
@@ -3254,6 +3256,85 @@ async function removeNote() {
   catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
 
+// ── Share links (owner side) ─────────────────────────────────────────────────
+const noteShareUrl = (token) => location.origin + location.pathname + "?share=" + token;
+function openShareDialog() {
+  const n = state.current;
+  const o = document.createElement("div");
+  o.className = "stats-overlay"; o.id = "share-ov";
+  const paint = () => {
+    const shared = !!n.share_id;
+    const url = shared ? noteShareUrl(n.share_id) : "";
+    o.innerHTML = `<div class="stats-card" style="max-width:460px">
+      <button class="stats-close" id="share-close" aria-label="Close">✕</button>
+      <h2 class="stats-h" style="font-size:1.3rem;margin-bottom:6px">Share note</h2>
+      ${shared
+        ? `<p style="color:var(--text-2);margin-bottom:14px"><strong>Anyone with this link can view</strong> this note (read-only, no account needed). Only share with people you want to see it.</p>
+           <div class="share-link"><input id="share-url" class="input" readonly value="${escapeHtml(url)}" /><button class="btn btn-primary btn-sm" id="share-copy">Copy</button></div>
+           <button class="btn btn-ghost btn-sm btn-danger" id="share-stop" style="margin-top:14px">Stop sharing</button>`
+        : `<p style="color:var(--text-2);margin-bottom:16px">Create a read-only link so classmates can view this note without an account. You can turn it off anytime.</p>
+           <button class="btn btn-primary" id="share-create">🔗 Create share link</button>`}
+    </div>`;
+    $("#share-close").onclick = () => o.remove();
+    const copy = $("#share-copy");
+    if (copy) copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(url); } catch { const i = $("#share-url"); if (i) { i.select(); try { document.execCommand("copy"); } catch {} } }
+      toast("Link copied ✓", "success");
+    };
+    const create = $("#share-create");
+    if (create) create.onclick = async () => {
+      create.disabled = true;
+      const token = (crypto.randomUUID && crypto.randomUUID()) || ("id-" + Date.now() + "-" + Math.random().toString(16).slice(2));
+      try { await updateNote(n.id, { share_id: token }); n.share_id = token; paint(); }
+      catch (err) { toast(err.message, "error"); create.disabled = false; }
+    };
+    const stop = $("#share-stop");
+    if (stop) stop.onclick = async () => {
+      if (!window.confirm("Stop sharing? The existing link will stop working.")) return;
+      stop.disabled = true;
+      try { await updateNote(n.id, { share_id: null }); n.share_id = null; paint(); toast("Sharing stopped.", "success"); }
+      catch (err) { toast(err.message, "error"); stop.disabled = false; }
+    };
+  };
+  paint();
+  document.body.appendChild(o);
+  o.addEventListener("click", (e) => { if (e.target === o) o.remove(); });
+}
+
+// ── Shared note (public, read-only viewer) ───────────────────────────────────
+async function showSharedNote(token) {
+  app.innerHTML = `<div class="shared-wrap"><div class="empty"><div class="spinner" style="margin:0 auto"></div><p style="margin-top:12px;color:var(--text-2)">Loading shared note…</p></div></div>`;
+  const openApp = () => { location.href = location.origin + location.pathname; };
+  try {
+    const note = await getSharedNote(token);
+    if (!note) throw new Error("not found");
+    app.innerHTML = sharedNoteHTML(note);
+    typesetMath(app);
+    const o = $("#shared-open"); if (o) o.onclick = openApp;
+  } catch {
+    app.innerHTML = `<div class="shared-wrap"><div class="empty"><div class="big">🔗</div>
+      <h3 style="font-family:var(--font-display);font-weight:600;font-size:1.3rem">Link unavailable</h3>
+      <p style="color:var(--text-2)">This shared note was removed, or the link is invalid.</p>
+      <button class="btn btn-primary" id="shared-open" style="margin-top:14px">Open Recall</button></div></div>`;
+    const o = $("#shared-open"); if (o) o.onclick = openApp;
+  }
+}
+function sharedNoteHTML(note) {
+  const md = note.notes_md || note.transcript || "";
+  return `<div class="shared-wrap">
+    <header class="shared-top">
+      <div class="brand"><span class="mark">✺</span><span class="name">Recall</span></div>
+      <button class="btn btn-outline btn-sm" id="shared-open">Open Recall</button>
+    </header>
+    <div class="shared-note">
+      <div class="shared-badge">🔗 Shared note · read-only</div>
+      <h1 class="shared-title">${escapeHtml(note.title || "Untitled note")}</h1>
+      ${md.trim() ? `<div class="prose">${mdToHtml(md)}</div>` : `<p style="color:var(--text-2)">This note has no written content yet.</p>`}
+    </div>
+    <footer class="shared-foot">Made with <strong>Recall</strong> — turn lectures into study notes.</footer>
+  </div>`;
+}
+
 // Shared generate call-to-action block
 function genCTA(icon, title, sub, btnId, btnLabel) {
   return `<div class="panel gen-cta"><div class="big">${icon}</div>
@@ -3527,6 +3608,11 @@ function setupSelectExplain() {
 setupSelectExplain();
 
 async function boot() {
+  // Public read-only shared note (?share=<token>): render it without requiring
+  // sign-in, and skip the whole auth/app flow.
+  const shareToken = new URLSearchParams(location.search).get("share");
+  if (shareToken && backend === "cloud") { await showSharedNote(shareToken); return; }
+
   const s = updateStreak();
   state.streak = s.streak;
   state.streakGained = s.gained;
