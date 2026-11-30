@@ -346,6 +346,18 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .note-wrap.has-field .field-trigger { color: color-mix(in srgb, var(--spine) 72%, var(--text));
   border-color: color-mix(in srgb, var(--spine) 42%, var(--border)); background: color-mix(in srgb, var(--spine) 11%, var(--surface)); }
 .note-wrap.has-field .field-trigger:hover { border-color: color-mix(in srgb, var(--spine) 65%, var(--border)); }
+/* …and so do the tabs and the flashcard answer face. */
+.note-wrap.has-field .tabs-read button.active { color: color-mix(in srgb, var(--spine) 76%, var(--text)); }
+.note-wrap.has-field .tabs-read button.active::after {
+  background: linear-gradient(90deg, var(--spine), color-mix(in srgb, var(--spine) 55%, var(--accent-2))); }
+.note-wrap.has-field .study-btn.active {
+  background: color-mix(in srgb, var(--spine) 86%, #000);
+  border-color: color-mix(in srgb, var(--spine) 86%, #000); color: #fff; }
+.note-wrap.has-field .study-menu button.active {
+  color: color-mix(in srgb, var(--spine) 78%, var(--text)); background: color-mix(in srgb, var(--spine) 13%, transparent); }
+.note-wrap.has-field .fc-back {
+  background: linear-gradient(152deg, color-mix(in srgb, var(--spine) 92%, #000), color-mix(in srgb, var(--spine) 60%, #000));
+  color: #fff; }
 .field-trigger .caret { font-size: .7em; opacity: .7; }
 .field-picker { position: absolute; top: calc(100% + 6px); left: 0; z-index: 200; width: 272px; max-width: 86vw;
   background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg);
