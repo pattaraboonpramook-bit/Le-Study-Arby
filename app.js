@@ -156,7 +156,8 @@ function confetti() {
   c.width = innerWidth; c.height = innerHeight;
   document.body.appendChild(c);
   const ctx = c.getContext("2d");
-  const colors = ["#2f6bff", "#4f8bff", "#22b6d8", "#7cc6ff", "#2563eb", "#159b6f"];
+  // Warm Editorial confetti: ocean ink + teal with amber, terracotta & gold.
+  const colors = ["#1f4fb0", "#0e7c8c", "#d98236", "#d2662f", "#c2923b", "#2f8f66"];
   const parts = Array.from({ length: 110 }, () => ({
     x: innerWidth / 2 + (Math.random() - 0.5) * 160, y: innerHeight * 0.32,
     vx: (Math.random() - 0.5) * 11, vy: Math.random() * -9 - 4,
@@ -1987,7 +1988,7 @@ function noteHTML() {
   const studyHit = studyTabs().find(([k]) => k === state.noteTab);
   const studyBtn = `<button id="study-btn" class="study-btn${studyHit ? " active" : ""}" aria-haspopup="menu" aria-expanded="false">✦ ${studyHit ? studyHit[1] : "Study"} <span class="caret">▾</span></button>`;
 
-  return `<div>
+  return `<div class="note-wrap${cf.id !== "none" ? " has-field" : ""}" style="--spine:${fieldHue(cf.id)}">
     <div class="note-head">
       <button class="btn btn-icon btn-ghost" id="back" aria-label="Back">←</button>
       <h1 id="note-title">${escapeHtml(n.title)}</h1>
