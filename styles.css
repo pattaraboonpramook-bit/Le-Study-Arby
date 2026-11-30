@@ -361,6 +361,9 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .shared-title { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.5rem, 4vw, 2.1rem);
   letter-spacing: -0.02em; margin-bottom: 18px; }
 .shared-foot { text-align: center; color: var(--muted); font-size: .82rem; margin-top: 24px; }
+.shared-section { margin-top: 24px; }
+.shared-h { font-family: var(--font-display); font-weight: 600; font-size: 1.2rem; margin-bottom: 14px; }
+.shared-quiz { display: flex; flex-direction: column; gap: 16px; }
 
 .panel { animation: fade .25s ease; }
 @keyframes fade { from { opacity: 0; transform: translateY(6px); } }

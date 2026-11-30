@@ -3302,25 +3302,82 @@ function openShareDialog() {
 }
 
 // ── Shared note (public, read-only viewer) ───────────────────────────────────
+let shared = null; // read-only viewer state: { note, fcI, fcFlipped, quiz: {} }
+const openRecall = () => { location.href = location.origin + location.pathname; };
+const sharedCards = () => (shared.note.flashcards || []).filter((c) => c && c.front);
+const sharedQuiz = () => (shared.note.quiz || []).filter((q) => q && q.question && Array.isArray(q.options) && q.options.length >= 2);
+
 async function showSharedNote(token) {
   app.innerHTML = `<div class="shared-wrap"><div class="empty"><div class="spinner" style="margin:0 auto"></div><p style="margin-top:12px;color:var(--text-2)">Loading shared note…</p></div></div>`;
-  const openApp = () => { location.href = location.origin + location.pathname; };
   try {
     const note = await getSharedNote(token);
     if (!note) throw new Error("not found");
-    app.innerHTML = sharedNoteHTML(note);
-    typesetMath(app);
-    const o = $("#shared-open"); if (o) o.onclick = openApp;
+    shared = { note, fcI: 0, fcFlipped: false, quiz: {} };
+    renderSharedView();
   } catch {
     app.innerHTML = `<div class="shared-wrap"><div class="empty"><div class="big">🔗</div>
       <h3 style="font-family:var(--font-display);font-weight:600;font-size:1.3rem">Link unavailable</h3>
       <p style="color:var(--text-2)">This shared note was removed, or the link is invalid.</p>
       <button class="btn btn-primary" id="shared-open" style="margin-top:14px">Open Recall</button></div></div>`;
-    const o = $("#shared-open"); if (o) o.onclick = openApp;
+    const o = $("#shared-open"); if (o) o.onclick = openRecall;
   }
 }
-function sharedNoteHTML(note) {
+
+function renderSharedView() {
+  const y = window.scrollY;
+  app.innerHTML = sharedNoteHTML();
+  wireSharedView();
+  typesetMath(app);
+  window.scrollTo(0, y);
+}
+
+function sharedNoteHTML() {
+  const note = shared.note;
   const md = note.notes_md || note.transcript || "";
+  const cards = sharedCards();
+  const quiz = sharedQuiz();
+
+  let fcSection = "";
+  if (cards.length) {
+    const i = Math.min(shared.fcI, cards.length - 1);
+    const c = cards[i];
+    fcSection = `<div class="shared-section"><h2 class="shared-h">🎴 Flashcards</h2>
+      <div class="fc-stage${shared.fcFlipped ? " flipped" : ""}">
+        <div class="fc-progress">Card ${i + 1} of ${cards.length}</div>
+        <div class="flashcard ${shared.fcFlipped ? "flipped" : ""}" id="sh-card">
+          <div class="flashcard-inner">
+            <div class="fc-face fc-front"><div><div class="kicker">Question</div><div class="body">${escapeHtml(c.front)}</div></div></div>
+            <div class="fc-face fc-back"><div><div class="kicker">Answer</div><div class="body">${escapeHtml(c.back)}</div></div></div>
+          </div>
+        </div>
+        <div class="fc-hint">Tap the card to flip</div>
+        <div class="fc-nav">
+          <button class="btn btn-ghost btn-sm" id="sh-prev">← Prev</button>
+          <button class="btn btn-ghost btn-sm" id="sh-next">Next →</button>
+        </div>
+      </div></div>`;
+  }
+
+  let quizSection = "";
+  if (quiz.length) {
+    const cardsHtml = quiz.map((q, qi) => {
+      const sel = shared.quiz[qi];
+      const opts = q.options.map((opt, oi) => {
+        let cls = "q-opt", tick = String.fromCharCode(65 + oi);
+        if (sel !== undefined) {
+          if (oi === q.answer) { cls += " correct"; tick = "✓"; }
+          else if (oi === sel) { cls += " wrong"; tick = "✕"; }
+        }
+        return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${sel !== undefined ? "disabled" : ""}><span class="tick">${tick}</span><span>${escapeHtml(opt)}</span></button>`;
+      }).join("");
+      const explain = sel !== undefined
+        ? `<div class="q-explain ${sel === q.answer ? "ok" : "no"}"><div>${q.explanation ? `${sel === q.answer ? "✓ Correct. " : "✗ "}${escapeHtml(q.explanation)}` : (sel === q.answer ? "✓ Correct." : "✗ Not quite.")}</div></div>`
+        : "";
+      return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(q.question)}</div><div class="q-opts">${opts}</div>${explain}</div>`;
+    }).join("");
+    quizSection = `<div class="shared-section"><h2 class="shared-h">❓ Quiz</h2><div class="shared-quiz">${cardsHtml}</div></div>`;
+  }
+
   return `<div class="shared-wrap">
     <header class="shared-top">
       <div class="brand"><span class="mark">✺</span><span class="name">Recall</span></div>
@@ -3331,8 +3388,29 @@ function sharedNoteHTML(note) {
       <h1 class="shared-title">${escapeHtml(note.title || "Untitled note")}</h1>
       ${md.trim() ? `<div class="prose">${mdToHtml(md)}</div>` : `<p style="color:var(--text-2)">This note has no written content yet.</p>`}
     </div>
+    ${fcSection}
+    ${quizSection}
     <footer class="shared-foot">Made with <strong>Recall</strong> — turn lectures into study notes.</footer>
   </div>`;
+}
+
+function wireSharedView() {
+  const o = $("#shared-open"); if (o) o.onclick = openRecall;
+  const card = $("#sh-card");
+  if (card) card.onclick = () => {
+    shared.fcFlipped = !shared.fcFlipped; // flip in place (animated), state kept for re-renders
+    card.classList.toggle("flipped");
+    const stage = card.closest(".fc-stage"); if (stage) stage.classList.toggle("flipped");
+  };
+  const n = sharedCards().length;
+  const prev = $("#sh-prev"); if (prev) prev.onclick = () => { shared.fcI = (shared.fcI - 1 + n) % n; shared.fcFlipped = false; renderSharedView(); };
+  const next = $("#sh-next"); if (next) next.onclick = () => { shared.fcI = (shared.fcI + 1) % n; shared.fcFlipped = false; renderSharedView(); };
+  $$(".q-opt").forEach((b) => (b.onclick = () => {
+    const qi = +b.dataset.q;
+    if (shared.quiz[qi] !== undefined) return;
+    shared.quiz[qi] = +b.dataset.o;
+    renderSharedView();
+  }));
 }
 
 // Shared generate call-to-action block
