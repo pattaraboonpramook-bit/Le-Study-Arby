@@ -358,6 +358,16 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .note-wrap.has-field .fc-back {
   background: linear-gradient(152deg, color-mix(in srgb, var(--spine) 92%, #000), color-mix(in srgb, var(--spine) 60%, #000));
   color: #fff; }
+/* Quiz: the "you picked this" state wears the field hue — but correct/wrong
+   (green/red) always win once answered, via :not(.correct):not(.wrong). */
+.note-wrap.has-field .q-opt:hover:not(:disabled) { border-color: color-mix(in srgb, var(--spine) 60%, var(--border)); }
+.note-wrap.has-field .q-opt.selected:not(.correct):not(.wrong) {
+  border-color: var(--spine); background: color-mix(in srgb, var(--spine) 13%, var(--surface)); }
+.note-wrap.has-field .q-opt.selected:not(.correct):not(.wrong) .tick {
+  border-color: var(--spine); color: var(--spine); }
+.note-wrap.has-field .quiz-score .num { color: var(--spine); }
+/* Main Points: the numbered bullets take the field hue (darkened for white ink). */
+.note-wrap.has-field .mp-num { background: color-mix(in srgb, var(--spine) 86%, #000); color: #fff; }
 .field-trigger .caret { font-size: .7em; opacity: .7; }
 .field-picker { position: absolute; top: calc(100% + 6px); left: 0; z-index: 200; width: 272px; max-width: 86vw;
   background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg);
