@@ -402,6 +402,18 @@ function wireFocusBoxes() {
 }
 
 // ── Field specialty (lens + signature tool), per note ────────────────────────
+// Editorial hue per field — colours the library card spine/dot so the shelf
+// reads at a glance. Muted, paper-friendly tones; General falls back to --muted.
+const FIELD_HUE = {
+  none: "", medicine: "#c7413c", nursing: "#d9657e", psychology: "#8a63b8", veterinary: "#a86b3c",
+  law: "#4a5a86", finance: "#2e8b6f", economics: "#3d7ea6",
+  engineering: "#5f7384", cs: "#2f6bd6", science: "#2e9e8f", math: "#6457c9",
+  aerospace: "#3f82c4", environmental: "#4f9e4a", marinebiology: "#1f93b3",
+  architecture: "#9a7b44", design: "#d98236", culinary: "#d2662f", film: "#5c6392",
+  music: "#c2923b", sportsscience: "#d35a3b",
+  humanities: "#977143", languages: "#3f9070", journalism: "#5e6a77", education: "#c08a2c",
+};
+const fieldHue = (id) => FIELD_HUE[id] || "var(--muted)";
 const getField = (id) => { try { return localStorage.getItem("recall_field_" + id) || "none"; } catch { return "none"; } };
 const setField = (id, v) => { try { if (v && v !== "none") localStorage.setItem("recall_field_" + id, v); else localStorage.removeItem("recall_field_" + id); } catch {} };
 const currentField = () => FIELDS[getField(state.current && state.current.id)] || FIELDS.none;
@@ -867,7 +879,7 @@ function wireTopbar() {
 function libraryHTML() {
   const head = `<div class="page-head">
     <div>
-      <h1>Your notes${state.streak >= 2 ? ` <span class="streak" title="${state.streak}-day study streak">🔥 ${state.streak}</span>` : ""}</h1>
+      <h1>Your <span class="accent">notes</span>${state.streak >= 2 ? ` <span class="streak" title="${state.streak}-day study streak">🔥 ${state.streak}</span>` : ""}</h1>
       <p>${state.notes === null ? "Loading…" : `${state.notes.length} note${state.notes.length === 1 ? "" : "s"}`}${backend === "local" ? " · saved on this device" : ""}</p>
     </div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -927,11 +939,17 @@ function libraryHTML() {
 
   if (filtered.length === 0) return head + chipsBar + `<div class="empty"><p>No notes here${state.search ? ` matching “${escapeHtml(state.search)}”` : ""}.</p></div>`;
 
-  const cards = filtered.map((n) => {
+  const cards = filtered.map((n, i) => {
     const on = state.selected.has(n.id);
     const subj = subjectsMap[n.id];
-    return `<button class="note-card ${sel ? "selectable" : ""} ${on ? "selected" : ""}" data-id="${n.id}">
+    const fid = getField(n.id);
+    const f = FIELDS[fid] || FIELDS.none;
+    const top = (fid && fid !== "none")
+      ? `<div class="card-top"><span class="field-dot">${f.icon}</span><span class="field-name">${escapeHtml(f.name)}</span></div>`
+      : "";
+    return `<button class="note-card ${sel ? "selectable" : ""} ${on ? "selected" : ""}" data-id="${n.id}" style="--spine:${fieldHue(fid)};--i:${Math.min(i, 14)}">
       ${sel ? `<span class="note-check">${on ? "✓" : ""}</span>` : ""}
+      ${top}
       <h3>${escapeHtml(n.title)}</h3>
       <div class="meta">
         ${subj ? `<span class="pill subject">🏷 ${escapeHtml(subj)}</span>` : ""}
