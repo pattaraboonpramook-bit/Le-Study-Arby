@@ -382,6 +382,27 @@ function typesetMath(root) {
 }
 window.addEventListener("load", () => { if (mathPending) { mathPending = false; typesetMath(app); } });
 
+// Make math render even when the model forgot the $…$ delimiters (common in
+// quiz options, flashcards and bullets). Also un-corrupts control chars that an
+// earlier under-escaped-JSON parse left in already-saved notes (\f→form-feed…).
+// Wraps each LaTeX atom (a \command with its {…}/scripts, or a base like x^2)
+// in $…$ without disturbing the surrounding prose; leaves already-$-delimited
+// text and plain prose (incl. snake_case) untouched. Run it before escapeHtml.
+const _MATH_G = String.raw`\{(?:[^{}]|\{[^{}]*\})*\}`;
+const _MATH_SUB = String.raw`[_^](?:${_MATH_G}|[A-Za-z0-9])`;
+const MATH_ATOM = new RegExp(
+  String.raw`\\[a-zA-Z]+\*?(?:${_MATH_G}|\[[^\]]*\])*(?:${_MATH_SUB})*` +
+  String.raw`|[A-Za-z0-9](?:${_MATH_SUB})+`,
+  "g"
+);
+function mathify(s) {
+  if (!s || typeof s !== "string") return s;
+  s = s.replace(/\x0C/g, "\\f").replace(/\x08/g, "\\b").replace(/\x0B/g, "\\v");
+  if (s.includes("$")) return s;                 // already delimited — trust it
+  if (!/\\[a-zA-Z]/.test(s) && !/\^/.test(s)) return s; // no LaTeX signal → prose
+  return s.replace(MATH_ATOM, (m) => "$" + m + "$");
+}
+
 // Per-note, per-feature "focus" — free text that steers AI generation. Saved
 // per device, keyed by feature + note, and passed to the AI as `context`.
 const getFocus = (id, kind) => { try { return localStorage.getItem(`recall_focus_${kind}_${id}`) || ""; } catch { return ""; } };
@@ -1167,12 +1188,12 @@ function examCardHTML(qq, qi) {
       if (oi === qq.answer) { cls += " correct"; tick = "✓"; }
       else if (oi === sel) { cls += " wrong"; tick = "✕"; }
     } else if (oi === sel) { cls += " chosen"; }
-    return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${ex.done ? "disabled" : ""}><span class="tick">${tick}</span><span>${escapeHtml(opt)}</span></button>`;
+    return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${ex.done ? "disabled" : ""}><span class="tick">${tick}</span><span>${escapeHtml(mathify(opt))}</span></button>`;
   }).join("");
   const explain = ex.done
-    ? `<div class="q-explain ${sel === qq.answer ? "ok" : "no"}"><div>${qq.explanation ? `${sel === qq.answer ? "✓ Correct. " : "✗ "}${escapeHtml(qq.explanation)}` : (sel === qq.answer ? "✓ Correct." : "✗ Not quite.")}</div></div>`
+    ? `<div class="q-explain ${sel === qq.answer ? "ok" : "no"}"><div>${qq.explanation ? `${sel === qq.answer ? "✓ Correct. " : "✗ "}${escapeHtml(mathify(qq.explanation))}` : (sel === qq.answer ? "✓ Correct." : "✗ Not quite.")}</div></div>`
     : "";
-  return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(qq.question)}</div><div class="q-opts">${opts}</div>${explain}</div>`;
+  return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(mathify(qq.question))}</div><div class="q-opts">${opts}</div>${explain}</div>`;
 }
 
 function examRunHTML() {
@@ -1331,8 +1352,8 @@ function todayViewHTML() {
       <div class="fc-progress">Card ${t.i + 1} of ${queue.length} · <span class="fc-src">from “${escapeHtml(card.title)}”</span></div>
       <div class="flashcard ${t.flipped ? "flipped" : ""}" id="review-card">
         <div class="flashcard-inner">
-          <div class="fc-face fc-front"><div><div class="kicker">Question</div><div class="body">${escapeHtml(card.front)}</div></div></div>
-          <div class="fc-face fc-back"><div><div class="kicker">Answer</div><div class="body">${escapeHtml(card.back)}</div></div></div>
+          <div class="fc-face fc-front"><div><div class="kicker">Question</div><div class="body">${escapeHtml(mathify(card.front))}</div></div></div>
+          <div class="fc-face fc-back"><div><div class="kicker">Answer</div><div class="body">${escapeHtml(mathify(card.back))}</div></div></div>
         </div>
       </div>
       <div class="fc-hint">Tap the card to reveal the answer</div>
@@ -2463,7 +2484,7 @@ function mainPointsTabHTML() {
   const adv = state.advanced;
   if (!adv || !(adv.mainPoints || []).length) return focusBoxHTML("advanced", ADV_FOCUS_PH) + genCTA("📌", "Main Points", "The most important events, actions, and plans — explained simply.", "gen-advanced", "Generate");
   const mp = adv.mainPoints.map((m, i) =>
-    `<div class="mp-item"><div class="mp-num">${i + 1}</div><div><div class="mp-point">${escapeHtml(m.point || "")}</div><div class="mp-simple">${escapeHtml(m.simple || "")}</div></div></div>`).join("");
+    `<div class="mp-item"><div class="mp-num">${i + 1}</div><div><div class="mp-point">${escapeHtml(mathify(m.point || ""))}</div><div class="mp-simple">${escapeHtml(mathify(m.simple || ""))}</div></div></div>`).join("");
   return focusBoxHTML("advanced", ADV_FOCUS_PH) + `<div class="panel advanced">
     <div class="adv-section">
       <h2 class="adv-h">✦ Main Points</h2>
@@ -2513,8 +2534,8 @@ function flashTabHTML() {
     <div class="fc-progress">Card ${state.fc.i + 1} of ${cards.length} · <span class="fc-mastered">Mastered ${mastered}/${cards.length}</span></div>
     <div class="flashcard ${state.fc.flipped ? "flipped" : ""}" id="flashcard">
       <div class="flashcard-inner">
-        <div class="fc-face fc-front"><div><div class="kicker">Question</div><div class="body">${escapeHtml(card.front)}</div></div></div>
-        <div class="fc-face fc-back"><div><div class="kicker">Answer</div><div class="body">${escapeHtml(card.back)}</div></div></div>
+        <div class="fc-face fc-front"><div><div class="kicker">Question</div><div class="body">${escapeHtml(mathify(card.front))}</div></div></div>
+        <div class="fc-face fc-back"><div><div class="kicker">Answer</div><div class="body">${escapeHtml(mathify(card.back))}</div></div></div>
       </div>
     </div>
     <div class="fc-hint">Tap the card to reveal the answer</div>
@@ -2661,14 +2682,14 @@ function quizTabHTML() {
         else if (oi === sel) { cls += " wrong"; tick = "✕"; }
       }
       return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${sel !== undefined ? "disabled" : ""}>
-        <span class="tick">${tick}</span><span>${escapeHtml(opt)}</span></button>`;
+        <span class="tick">${tick}</span><span>${escapeHtml(mathify(opt))}</span></button>`;
     }).join("");
     const explain = sel !== undefined
       ? `<div class="q-explain ${sel === q.answer ? "ok" : "no"}">
-          <div>${q.explanation ? `${sel === q.answer ? "✓ Correct. " : "✗ "}${escapeHtml(q.explanation)}` : (sel === q.answer ? "✓ Correct." : "✗ Not quite.")}</div>
+          <div>${q.explanation ? `${sel === q.answer ? "✓ Correct. " : "✗ "}${escapeHtml(mathify(q.explanation))}` : (sel === q.answer ? "✓ Correct." : "✗ Not quite.")}</div>
           <button class="btn btn-ghost btn-sm q-why" data-q="${qi}">💡 Explain in detail</button>
         </div>` : "";
-    return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(q.question)}</div><div class="q-opts">${opts}</div>${explain}</div>`;
+    return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(mathify(q.question))}</div><div class="q-opts">${opts}</div>${explain}</div>`;
   }).join("");
 
   const scoreCard = done
@@ -3490,8 +3511,8 @@ function sharedNoteHTML() {
         <div class="fc-progress">Card ${i + 1} of ${cards.length}</div>
         <div class="flashcard ${shared.fcFlipped ? "flipped" : ""}" id="sh-card">
           <div class="flashcard-inner">
-            <div class="fc-face fc-front"><div><div class="kicker">Question</div><div class="body">${escapeHtml(c.front)}</div></div></div>
-            <div class="fc-face fc-back"><div><div class="kicker">Answer</div><div class="body">${escapeHtml(c.back)}</div></div></div>
+            <div class="fc-face fc-front"><div><div class="kicker">Question</div><div class="body">${escapeHtml(mathify(c.front))}</div></div></div>
+            <div class="fc-face fc-back"><div><div class="kicker">Answer</div><div class="body">${escapeHtml(mathify(c.back))}</div></div></div>
           </div>
         </div>
         <div class="fc-hint">Tap the card to flip</div>
@@ -3512,12 +3533,12 @@ function sharedNoteHTML() {
           if (oi === q.answer) { cls += " correct"; tick = "✓"; }
           else if (oi === sel) { cls += " wrong"; tick = "✕"; }
         }
-        return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${sel !== undefined ? "disabled" : ""}><span class="tick">${tick}</span><span>${escapeHtml(opt)}</span></button>`;
+        return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${sel !== undefined ? "disabled" : ""}><span class="tick">${tick}</span><span>${escapeHtml(mathify(opt))}</span></button>`;
       }).join("");
       const explain = sel !== undefined
-        ? `<div class="q-explain ${sel === q.answer ? "ok" : "no"}"><div>${q.explanation ? `${sel === q.answer ? "✓ Correct. " : "✗ "}${escapeHtml(q.explanation)}` : (sel === q.answer ? "✓ Correct." : "✗ Not quite.")}</div></div>`
+        ? `<div class="q-explain ${sel === q.answer ? "ok" : "no"}"><div>${q.explanation ? `${sel === q.answer ? "✓ Correct. " : "✗ "}${escapeHtml(mathify(q.explanation))}` : (sel === q.answer ? "✓ Correct." : "✗ Not quite.")}</div></div>`
         : "";
-      return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(q.question)}</div><div class="q-opts">${opts}</div>${explain}</div>`;
+      return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(mathify(q.question))}</div><div class="q-opts">${opts}</div>${explain}</div>`;
     }).join("");
     quizSection = `<div class="shared-section"><h2 class="shared-h">❓ Quiz</h2><div class="shared-quiz">${cardsHtml}</div></div>`;
   }

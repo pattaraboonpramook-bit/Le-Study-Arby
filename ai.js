@@ -61,12 +61,14 @@ Output only the Markdown lesson.`;
 const FLASHCARDS_SYSTEM = `You create study flashcards from the student's material.
 Return ONLY a JSON array of objects shaped exactly:
 {"front": "a specific question or term", "back": "a concise answer or definition"}
-Cover the most important, testable ideas. Fronts must be answerable from the material; backs should be short and precise. The exact number of cards and the required difficulty level are specified below — follow them precisely.`;
+Cover the most important, testable ideas. Fronts must be answerable from the material; backs should be short and precise. The exact number of cards and the required difficulty level are specified below — follow them precisely.
+Write any mathematical notation as inline LaTeX wrapped in single dollar signs — e.g. $\\frac{a}{b}$, $x^2$, $\\sqrt{2}$, $\\neq$ — never a bare backslash command outside dollar signs.`;
 
 const QUIZ_SYSTEM = `You create a multiple-choice quiz from the student's material.
 Return ONLY a JSON array of objects shaped exactly:
 {"question": "string", "options": ["a","b","c","d"], "answer": 0, "explanation": "why the correct option is right"}
-Rules: exactly 4 options per question; "answer" is the 0-based index of the correct option; base every question strictly on the provided material. The exact number of questions and the required difficulty level are specified below — follow them precisely.`;
+Rules: exactly 4 options per question; "answer" is the 0-based index of the correct option; base every question strictly on the provided material. The exact number of questions and the required difficulty level are specified below — follow them precisely.
+Write any mathematical notation in the question, options and explanation as inline LaTeX wrapped in single dollar signs — e.g. $\\frac{a}{b}$, $x^2$, $\\sqrt{2}$, $\\neq$ — never a bare backslash command outside dollar signs.`;
 
 const CHAT_SYSTEM = `You are a friendly, sharp study tutor. Answer the student's questions using their study notes below as your primary source. Be clear and concise, use short examples where they help, and format with Markdown when useful. If the notes don't cover something, say so briefly and then give your best general explanation. Don't make up specifics that would appear in their course if they aren't in the notes.`;
 
@@ -116,6 +118,7 @@ Return ONLY a JSON object shaped exactly:
 }
 Rules for "mainPoints" (the SIMPLE layer): select the 4-8 most important or significant items — key events, actions, decisions, or plans — and order them logically; the "point" is a short, punchy headline, and "simple" explains it plainly and comprehensibly, as if to someone brand new to the subject. Keep this layer genuinely easy to understand.
 Rules for "deepDive" (the ADVANCED layer): elaborate with meticulous, precise detail and sophisticated but exact terminology (briefly defining specialised terms); illuminate underlying mechanisms, tensions, and consequences, and articulate *why* each element matters. Be thorough yet economical — dense and exact, no filler. Go deeper than the surface notes, yet never fabricate facts beyond the provided material. Use "## " headings and tight paragraphs.
+Write any mathematical notation as inline LaTeX wrapped in single dollar signs — e.g. $\\frac{a}{b}$, $x^2$, $\\neq$ — never a bare backslash command outside dollar signs.
 Output only the JSON object.`;
 
 const TASKS = {
@@ -266,6 +269,19 @@ export const FIELDS = {
       system: "You are an environmental science tutor. From the student's material, produce a breakdown in GitHub-flavoured Markdown: the key SYSTEM or process (e.g. a cycle or interaction); the human and environmental IMPACTS; the EVIDENCE/data behind it; and the MITIGATION or policy options with their trade-offs. Base everything on the material." } },
 };
 
+// Models routinely emit LaTeX inside JSON strings with single backslashes
+// (`\frac`, `\sqrt`, `\neq`…). Raw JSON.parse then either throws ("\s") or
+// silently corrupts the valid-but-wrong escapes (\f→form-feed, \b→backspace,
+// \t→tab…), which is what turns "\frac" into a garbage glyph. This repairs the
+// string so every LaTeX backslash survives as a literal backslash, while real
+// JSON escapes (\\ \" \/ \uXXXX and bare \n\t\r\b\f) are left untouched.
+function repairLatexJson(s) {
+  return s.replace(
+    /\\\\|\\"|\\\/|\\u[0-9a-fA-F]{4}|\\[bfnrt](?![a-zA-Z])|\\(.)/gs,
+    (m, p1) => (p1 === undefined ? m : "\\\\" + p1)
+  );
+}
+
 function extractJson(text) {
   let t = text.trim();
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -273,7 +289,10 @@ function extractJson(text) {
   const start = t.search(/[[{]/);
   const end = Math.max(t.lastIndexOf("]"), t.lastIndexOf("}"));
   if (start === -1 || end === -1 || end < start) throw new Error("No JSON found");
-  return JSON.parse(t.slice(start, end + 1));
+  const slice = t.slice(start, end + 1);
+  // Prefer the LaTeX-repaired parse; fall back to raw if repair somehow fails.
+  try { return JSON.parse(repairLatexJson(slice)); }
+  catch { return JSON.parse(slice); }
 }
 
 function endpoint(model) {
