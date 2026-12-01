@@ -1475,6 +1475,7 @@ function captureHTML() {
         <div class="dz-main">Tap to add photos</div>
         <div class="dz-sub">Textbook pages, slides, handwriting, diagrams — add several, I'll read them all.</div>
       </label>
+      <button class="btn btn-outline cam-btn" id="cam-btn" type="button">📸 Take a photo</button>
       ${state.images.length ? `<div class="imggrid">${thumbs}</div>` : ""}`;
   } else if (mode === "file") {
     const items = state.files.map((f, i) =>
@@ -1540,6 +1541,8 @@ function wireCapture() {
 
   const imgInput = $("#img-input");
   if (imgInput) imgInput.onchange = () => { addImages(imgInput.files); imgInput.value = ""; };
+  const camBtn = $("#cam-btn");
+  if (camBtn) camBtn.onclick = openCamera;
   $$(".imgrm").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); state.images.splice(+b.dataset.i, 1); renderView(); }));
 
   const fileInput = $("#file-input");
@@ -1601,6 +1604,110 @@ async function addImages(fileList) {
     }
     renderView();
   } catch { toast("Couldn't read one of those images.", "error"); } finally { busy(false); }
+}
+
+// ── In-app camera (Photo capture) ─────────────────────────────────────────────
+// A live camera right in the app: snap textbook pages / the board and they drop
+// straight into the photo pipeline (resize → state.images → the note maker).
+// Falls back to the device's own camera app where live capture isn't available
+// (older browsers, or if the user blocks camera access).
+let camStream = null;
+let camFacing = "environment"; // rear camera by default — best for pages & boards
+
+async function openCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { osCameraFallback(); return; }
+  if (state.images.length >= 10) { toast("That's the max of 10 photos.", "error"); return; }
+  const ov = document.createElement("div");
+  ov.className = "cam-overlay"; ov.id = "cam-overlay";
+  ov.innerHTML = `<div class="cam-stage">
+      <video id="cam-video" playsinline autoplay muted></video>
+      <div class="cam-shade cam-top">
+        <span class="cam-count" id="cam-count"></span>
+        <button class="cam-x" id="cam-close" aria-label="Close camera">✕</button>
+      </div>
+      <div class="cam-shade cam-bot">
+        <button class="cam-flip" id="cam-flip" aria-label="Switch camera" title="Switch camera">⟲</button>
+        <button class="cam-shutter" id="cam-shot" aria-label="Take photo"></button>
+        <button class="cam-done" id="cam-done">Done</button>
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+  $("#cam-close").onclick = closeCamera;
+  $("#cam-done").onclick = closeCamera;
+  $("#cam-shot").onclick = snapPhoto;
+  $("#cam-flip").onclick = flipCamera;
+  await startCamStream();
+}
+
+async function startCamStream() {
+  stopCamStream();
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: camFacing } }, audio: false });
+  } catch (err) {
+    closeCamera();
+    // Permission denied, no camera, or blocked — hand off to the OS camera instead.
+    if (err && (err.name === "NotAllowedError" || err.name === "SecurityError"))
+      toast("Camera blocked — opening your device camera instead.", "error");
+    osCameraFallback();
+    return;
+  }
+  const v = $("#cam-video");
+  if (v) { v.srcObject = camStream; v.play().catch(() => {}); }
+  updateCamCount();
+}
+
+function stopCamStream() {
+  if (camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; }
+}
+
+function closeCamera() {
+  stopCamStream();
+  const ov = $("#cam-overlay"); if (ov) ov.remove();
+  renderView(); // show any photos that were captured
+}
+
+async function flipCamera() {
+  camFacing = camFacing === "environment" ? "user" : "environment";
+  await startCamStream();
+}
+
+function updateCamCount() {
+  const c = $("#cam-count");
+  if (c) c.textContent = state.images.length ? `${state.images.length} / 10 added` : "";
+}
+
+async function snapPhoto() {
+  const v = $("#cam-video");
+  if (!v || !v.videoWidth) return;
+  if (state.images.length >= 10) { toast("That's the max of 10 photos.", "error"); return; }
+  const canvas = document.createElement("canvas");
+  canvas.width = v.videoWidth; canvas.height = v.videoHeight;
+  canvas.getContext("2d").drawImage(v, 0, 0);
+  const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.92));
+  if (!blob) { toast("Couldn't capture the photo.", "error"); return; }
+  const file = new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" });
+  try {
+    const { data, url } = await resizeImage(file); // same pipeline as uploaded photos
+    state.images.push({ name: file.name, mime: "image/jpeg", data, url });
+    flashShutter(); updateCamCount();
+    if (state.images.length >= 10) { toast("That's the max of 10 photos.", "success"); closeCamera(); }
+  } catch { toast("Couldn't process the photo.", "error"); }
+}
+
+function flashShutter() {
+  const stage = $(".cam-stage"); if (!stage) return;
+  const fl = document.createElement("div"); fl.className = "cam-flash";
+  stage.appendChild(fl);
+  setTimeout(() => fl.remove(), 220);
+}
+
+// No live camera (or it was blocked): use a one-shot file input wired to the
+// device's native camera via capture="environment".
+function osCameraFallback() {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*"; inp.setAttribute("capture", "environment");
+  inp.onchange = () => { if (inp.files && inp.files.length) addImages(inp.files); };
+  inp.click();
 }
 
 // ── File upload (PDF / text) for the Files capture mode ───────────────────────
