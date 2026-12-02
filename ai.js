@@ -84,6 +84,7 @@ Rules:
 The exact number of questions and the overall difficulty are specified below — follow them.`;
 
 const TESTGRADE_SYSTEM = `You are a fair, encouraging examiner marking a student's written answers on a practice test. For each answer you get the question, the marks available, the model answer (or key points a full answer must cover), and the student's answer.
+A student's answer may be typed text, one or more attached PHOTO(S) of their handwritten work or a diagram, or both — read any attached images carefully and mark the working, steps, and diagrams they show, not just typed text.
 Return ONLY a JSON object:
 {"items":[{"i":<the question index exactly as given>,"awarded":<integer marks, 0..max>,"verdict":"correct"|"partial"|"incorrect","feedback":"1–2 sentences: what was right, and what was missing or wrong"}],"overall":"2–3 encouraging sentences on how they did overall and what to review next"}
 Marking rules — mark GENEROUSLY, like a supportive teacher who rewards understanding:
@@ -457,14 +458,19 @@ function buildBody(task, payload, cfg) {
 
   if (task === "testgrade") {
     // Mark the student's written answers. Each item carries the question, the
-    // marks available, the model answer / key points, and the student's answer.
+    // marks available, the model answer / key points, the typed answer, and
+    // optionally attached photo(s) of handwritten work — interleaved as parts.
     const items = Array.isArray(payload?.items) ? payload.items : [];
     const material = String(payload?.source || "").slice(0, 12000);
-    const body = items.map((it) =>
-      `Q${(it.i ?? 0) + 1} [index ${it.i ?? 0}] — worth ${it.points || 1} mark${(it.points || 1) === 1 ? "" : "s"}\nQUESTION: ${it.question}\nMODEL ANSWER / KEY POINTS: ${it.model || "(judge against the study material)"}\nSTUDENT ANSWER: ${it.answer && String(it.answer).trim() ? it.answer : "(left blank)"}`
-    ).join("\n\n");
-    const text = `STUDY MATERIAL (for reference):\n${material}\n\nMARK THESE ANSWERS:\n${body}`;
-    return { system_instruction: { parts: [{ text: cfg.system }] }, contents: [{ role: "user", parts: [{ text }] }], generationConfig };
+    const parts = [{ text: `STUDY MATERIAL (for reference):\n${material}\n\nMARK THESE ANSWERS. Where an answer has attached photo(s), the student's work is in those image(s) — read and mark it.` }];
+    items.forEach((it) => {
+      const imgs = Array.isArray(it.images) ? it.images : [];
+      const typed = it.answer && String(it.answer).trim() ? it.answer : "";
+      const ans = typed || (imgs.length ? `(see the ${imgs.length} attached photo${imgs.length === 1 ? "" : "s"} below)` : "(left blank)");
+      parts.push({ text: `\n\nQ[index ${it.i ?? 0}] — worth ${it.points || 1} mark${(it.points || 1) === 1 ? "" : "s"}\nQUESTION: ${it.question}\nMODEL ANSWER / KEY POINTS: ${it.model || "(judge against the study material)"}\nSTUDENT ANSWER: ${ans}` });
+      for (const im of imgs) if (im && im.data) parts.push({ inline_data: { mime_type: im.mime || "image/jpeg", data: im.data } });
+    });
+    return { system_instruction: { parts: [{ text: cfg.system }] }, contents: [{ role: "user", parts }], generationConfig };
   }
 
   if (task === "specialist") {
@@ -529,6 +535,10 @@ function tuneCall(task) {
   if (task === "specialist" || task === "test") {
     // A full mixed-format test paper is a larger single generation.
     return { timeoutMs: 75_000, attemptsPrimary: 2, attemptsFallback: 1, maxModels: 3 };
+  }
+  if (task === "testgrade") {
+    // Marking can include reading photos of handwritten work — give it room.
+    return { timeoutMs: 90_000, attemptsPrimary: 2, attemptsFallback: 1, maxModels: 3 };
   }
   return { timeoutMs: 45_000, attemptsPrimary: 4, attemptsFallback: 2, maxModels: MODEL_CHAIN.length };
 }

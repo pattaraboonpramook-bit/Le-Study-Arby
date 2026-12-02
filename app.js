@@ -2116,6 +2116,7 @@ function openNoteObject(note) {
   state.podcastScript = getPodcastLS(note.id);
   state.advanced = getAdvancedLS(note.id);
   state.test = getTestLS(note.id); // { questions, answers, result } | null
+  state.testImages = {}; // per-written-question answer photos, in-session only (kept out of localStorage)
   ttsState = { playing: false, paused: false, rate: 1, volume: getPodVolume(), curTurn: 0 };
   render();
 }
@@ -2835,11 +2836,14 @@ async function generateQuiz() {
 const getTestLS = (id) => { try { const s = localStorage.getItem("recall_test_" + id); return s ? JSON.parse(s) : null; } catch { return null; } };
 const setTestLS = (id, obj) => { try { localStorage.setItem("recall_test_" + id, JSON.stringify(obj)); } catch {} };
 
+const TEST_IMG_MAX = 4; // photos per written answer
 const qPoints = (q) => Math.max(1, parseInt(q && q.points, 10) || (q && q.type === "long" ? 5 : q && q.type === "short" ? 2 : 1));
 const testMaxMarks = (qs) => qs.reduce((s, q) => s + qPoints(q), 0);
-function isAnswered(q, a) {
-  if (q.type === "mcq" || q.type === "truefalse") return Number.isInteger(a);
-  return typeof a === "string" && a.trim().length > 0;
+const testImgs = (qi) => (state.testImages && state.testImages[qi]) || [];
+function isAnswered(q, qi, answers) {
+  if (q.type === "mcq" || q.type === "truefalse") return Number.isInteger(answers[qi]);
+  const a = answers[qi];
+  return (typeof a === "string" && a.trim().length > 0) || testImgs(qi).length > 0;
 }
 // Validate + normalise the model's test (true/false becomes a 2-option MCQ).
 function normalizeTest(arr) {
@@ -2892,7 +2896,7 @@ function testTabHTML() {
         ${result.overall ? `<p>${escapeHtml(mathify(result.overall))}</p>` : ""}
       </div></div>`;
   } else {
-    const done = questions.filter((q, i) => isAnswered(q, answers[i])).length;
+    const done = questions.filter((q, i) => isAnswered(q, i, answers)).length;
     head = `<div class="test-head-row"><span class="test-progress">${done} / ${questions.length} answered · ${testMaxMarks(questions)} marks total</span></div>`;
   }
 
@@ -2926,13 +2930,26 @@ function testQuestionHTML(q, qi, answers, result) {
       return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${dis}><span class="tick">${tick}</span><span>${escapeHtml(mathify(opt))}</span></button>`;
     }).join("")}</div>`;
   } else if (!r) {
-    body = q.type === "long"
-      ? `<textarea class="input test-textarea" data-q="${qi}" placeholder="Write your answer…">${escapeHtml(answers[qi] || "")}</textarea>`
-      : `<input class="input test-input" data-q="${qi}" placeholder="Your answer…" value="${escapeHtml(answers[qi] || "")}" />`;
+    const imgs = testImgs(qi);
+    const field = q.type === "long"
+      ? `<textarea class="input test-textarea" data-q="${qi}" placeholder="Write your answer… (or attach a photo of your work)">${escapeHtml(answers[qi] || "")}</textarea>`
+      : `<input class="input test-input" data-q="${qi}" placeholder="Your answer… (or attach a photo)" value="${escapeHtml(answers[qi] || "")}" />`;
+    const thumbs = imgs.length
+      ? `<div class="test-imgs">${imgs.map((im, ii) => `<div class="test-imgthumb"><img src="${im.url}" alt="" /><button class="test-imgrm" data-q="${qi}" data-ii="${ii}" title="Remove" aria-label="Remove">✕</button></div>`).join("")}</div>`
+      : "";
+    const attach = `<div class="test-attach">
+      <input type="file" class="test-file" data-q="${qi}" accept="image/*" multiple hidden />
+      <button class="btn btn-outline btn-sm test-add-photo" data-q="${qi}" ${imgs.length >= TEST_IMG_MAX ? "disabled" : ""}>📷 Add a photo of your work</button>
+      ${imgs.length ? `<span class="test-attach-n">${imgs.length}/${TEST_IMG_MAX} attached</span>` : ""}
+    </div>`;
+    body = field + attach + thumbs;
   } else {
     const ua = answers[qi];
     const has = typeof ua === "string" && ua.trim();
-    body = `<div class="test-ans ${r.verdict}"><span class="test-ans-lbl">Your answer</span><div>${has ? escapeHtml(mathify(ua)) : "<em>(left blank)</em>"}</div></div>`;
+    const imgs = testImgs(qi);
+    const imgHtml = imgs.length ? `<div class="test-imgs">${imgs.map((im) => `<div class="test-imgthumb"><img src="${im.url}" alt="" /></div>`).join("")}</div>` : "";
+    const blankLabel = r.hadImage ? "<em>(answered with a photo)</em>" : "<em>(left blank)</em>";
+    body = `<div class="test-ans ${r.verdict}"><span class="test-ans-lbl">Your answer</span><div>${has ? escapeHtml(mathify(ua)) : (imgs.length ? "" : blankLabel)}</div>${imgHtml}</div>`;
     if (r.feedback) body += `<div class="test-fb"><strong>Feedback:</strong> ${escapeHtml(mathify(r.feedback))}</div>`;
     if (q.model) body += `<details class="test-model"><summary>Model answer</summary><div class="prose">${mdToHtml(mathify(q.model))}</div></details>`;
   }
@@ -2957,9 +2974,15 @@ function wireTest() {
       el.oninput = () => { state.test.answers[+el.dataset.q] = el.value; };
       el.onblur = () => { setTestLS(state.current.id, state.test); };
     });
+    $$(".test-add-photo").forEach((b) => (b.onclick = () => { const fi = b.parentElement.querySelector(".test-file"); if (fi) fi.click(); }));
+    $$(".test-file").forEach((fi) => (fi.onchange = () => { addTestImages(+fi.dataset.q, fi.files); fi.value = ""; }));
+    $$(".test-imgrm").forEach((b) => (b.onclick = () => {
+      const qi = +b.dataset.q, ii = +b.dataset.ii;
+      if (state.testImages[qi]) { state.testImages[qi].splice(ii, 1); renderNotePanel(); }
+    }));
     const sub = $("#test-submit"); if (sub) sub.onclick = submitTest;
   }
-  const rt = $("#test-retake"); if (rt) rt.onclick = () => { state.test.result = null; state.test.answers = {}; setTestLS(state.current.id, state.test); renderNotePanel(); };
+  const rt = $("#test-retake"); if (rt) rt.onclick = () => { state.test.result = null; state.test.answers = {}; state.testImages = {}; setTestLS(state.current.id, state.test); renderNotePanel(); };
   const nw = $("#test-new"); if (nw) nw.onclick = () => generateTest();
 }
 
@@ -2971,17 +2994,35 @@ async function generateTest() {
     const questions = normalizeTest(Array.isArray(result) ? result : []);
     if (!questions.length) throw new Error("No test was generated. Try again.");
     state.test = { questions, answers: {}, result: null };
+    state.testImages = {};
     setTestLS(n.id, state.test);
     renderNotePanel();
     award(6); markTool("test");
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
 
+// Attach photo(s) of handwritten work to a written answer (in-session only).
+async function addTestImages(qi, fileList) {
+  const files = [...(fileList || [])].filter((f) => f.type.startsWith("image/"));
+  if (!files.length) return;
+  if (!state.testImages[qi]) state.testImages[qi] = [];
+  const room = TEST_IMG_MAX - state.testImages[qi].length;
+  if (room <= 0) { toast(`Up to ${TEST_IMG_MAX} photos per answer.`, "error"); return; }
+  busy(true, "Adding photo…");
+  try {
+    for (const f of files.slice(0, room)) {
+      const { data, url } = await resizeImage(f); // same resize as capture photos
+      state.testImages[qi].push({ mime: "image/jpeg", data, url });
+    }
+    renderNotePanel();
+  } catch { toast("Couldn't add that image.", "error"); } finally { busy(false); }
+}
+
 async function submitTest() {
   const t = state.test;
   if (!t || !Array.isArray(t.questions)) return;
   const qs = t.questions, answers = t.answers || {};
-  const blank = qs.filter((q, i) => !isAnswered(q, answers[i])).length;
+  const blank = qs.filter((q, i) => !isAnswered(q, i, answers)).length;
   if (blank && !window.confirm(`${blank} question${blank === 1 ? " is" : "s are"} unanswered. Submit for marking anyway?`)) return;
 
   // Mark objective questions locally; collect written ones for Gemini.
@@ -2994,7 +3035,7 @@ async function submitTest() {
       perQuestion[i] = { awarded: ok ? pts : 0, max: pts, verdict: ok ? "correct" : "incorrect",
         feedback: ok ? "Correct." : `The correct answer is ${q.type === "truefalse" ? (q.options[q.answer]) : String.fromCharCode(65 + q.answer)}.` };
     } else {
-      written.push({ i, question: q.question, model: q.model || "", points: pts, answer: typeof answers[i] === "string" ? answers[i] : "" });
+      written.push({ i, question: q.question, model: q.model || "", points: pts, answer: typeof answers[i] === "string" ? answers[i] : "", images: testImgs(i) });
     }
   });
 
@@ -3011,7 +3052,7 @@ async function submitTest() {
         const awarded = Math.max(0, Math.min(w.points, parseInt(gg.awarded, 10) || 0));
         const verdict = ["correct", "partial", "incorrect"].includes(gg.verdict)
           ? gg.verdict : (awarded >= w.points ? "correct" : awarded > 0 ? "partial" : "incorrect");
-        perQuestion[w.i] = { awarded, max: w.points, verdict, feedback: typeof gg.feedback === "string" ? gg.feedback : "" };
+        perQuestion[w.i] = { awarded, max: w.points, verdict, feedback: typeof gg.feedback === "string" ? gg.feedback : "", hadImage: (w.images && w.images.length) > 0 };
       }
     }
     const awarded = qs.reduce((s, q, i) => s + (perQuestion[i] ? perQuestion[i].awarded : 0), 0);
