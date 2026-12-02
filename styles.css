@@ -162,6 +162,11 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
 .avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--accent-weak); color: var(--accent);
   display: grid; place-content: center; font-weight: 700; font-size: 0.9rem; border: 1px solid var(--border); }
+/* Review-due count on the 📅 button */
+#today-btn { position: relative; }
+.today-badge { position: absolute; top: 1px; right: 1px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px;
+  background: var(--accent); color: var(--accent-ink); font-size: .62rem; font-weight: 800; line-height: 17px; text-align: center;
+  box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
 
 .wrap { max-width: 1080px; margin: 0 auto; padding: clamp(20px, 4vw, 40px) clamp(16px, 4vw, 40px);
   padding-bottom: calc(60px + env(safe-area-inset-bottom)); }

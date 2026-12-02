@@ -572,10 +572,38 @@ function applyCardGrade(noteId, idx, grade) {
   sched[idx] = nextSchedule(sched[idx], grade, Date.now());
   setSched(noteId, sched);
   syncReviewUp(noteId); // mirror to the account (cloud mode)
+  updateDueBadge(); // the due count just changed
   return { cur, nextLvl };
 }
 // Fresh deck: clear both mastery and schedule for a note.
 function resetCardMemory(noteId) { setSRS(noteId, {}); setSched(noteId, {}); syncReviewUp(noteId); }
+
+// ── Review-due badge (cheap, per-device) ─────────────────────────────────────
+// How many flashcards across all notes are due now, computed from localStorage
+// alone (each note's schedule + a cached deck size), so the badge never fetches
+// notes. A card with no schedule entry is "new" and counts as due.
+const getFcCount = (id) => { try { const v = localStorage.getItem("recall_fccount_" + id); return v == null ? null : (parseInt(v, 10) || 0); } catch { return null; } };
+const setFcCount = (id, n) => { try { localStorage.setItem("recall_fccount_" + id, String(n | 0)); } catch {} };
+function dueInNote(id, now) {
+  const sched = getSched(id);
+  const count = getFcCount(id);
+  if (count == null) return Object.values(sched).filter((s) => s && s.due && s.due <= now).length; // size unknown → scheduled-due only
+  let due = 0;
+  for (let i = 0; i < count; i++) if (cardDue(sched, i, now)) due++;
+  return due;
+}
+function dueCountAll() {
+  const now = Date.now();
+  return (state.notes || []).reduce((n, m) => n + dueInNote(m.id, now), 0);
+}
+function updateDueBadge() {
+  const btn = $("#today-btn"); if (!btn) return;
+  const n = dueCountAll();
+  let b = btn.querySelector(".today-badge");
+  if (!n) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement("span"); b.className = "today-badge"; btn.appendChild(b); }
+  b.textContent = n > 99 ? "99+" : String(n);
+}
 
 // ── Cross-device sync for review data (cloud mode only) ──────────────────────
 // The fast path stays in localStorage; this layer mirrors {srs, sched, updated}
@@ -848,7 +876,7 @@ function topbarHTML() {
         <span class="xp-ring" style="--pct:${info.pct}"><span class="xp-lvl">Lv ${info.level}</span></span>
         <span class="xp-streak">🔥 ${state.streak}</span>
       </button>
-      <button class="btn btn-icon btn-ghost" id="today-btn" title="Daily review" aria-label="Daily review">📅</button>
+      <button class="btn btn-icon btn-ghost" id="today-btn" title="Daily review" aria-label="Daily review">📅${(() => { const d = dueCountAll(); return d ? `<span class="today-badge">${d > 99 ? "99+" : d}</span>` : ""; })()}</button>
       <button class="btn btn-icon btn-ghost" id="theme-btn" title="Toggle theme" aria-label="Toggle theme">${themeIcon}</button>
       <div class="menu-wrap">
         <button class="avatar" id="avatar-btn" aria-label="Account">${escapeHtml(initial)}</button>
@@ -2151,6 +2179,7 @@ function openNoteObject(note) {
   state.podcastScript = getPodcastLS(note.id);
   state.advanced = getAdvancedLS(note.id);
   state.test = getTestLS(note.id); // { questions, answers, result } | null
+  setFcCount(note.id, (note.flashcards || []).length); // cache deck size for the due badge
   state.testImages = {}; // per-written-question answer photos, in-session only (kept out of localStorage)
   ttsState = { playing: false, paused: false, rate: 1, volume: getPodVolume(), curTurn: 0 };
   render();
@@ -2692,8 +2721,10 @@ async function generateFlashcards() {
     if (!cards.length) throw new Error("No cards were generated. Try again.");
     await patchNote({ flashcards: cards });
     resetCardMemory(n.id); // fresh deck — reset mastery + schedule
+    setFcCount(n.id, cards.length);
     state.fc = { order: cards.map((_, i) => i), i: 0, flipped: false };
     renderNotePanel();
+    updateDueBadge();
     award(6); markTool("flashcards");
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
@@ -3993,6 +4024,7 @@ async function goLibrary() {
   try {
     state.notes = await listNotes();
     renderView();
+    updateDueBadge(); // notes are loaded — reflect the real due count in the topbar
     if (state.notes.length >= 1) celebrate("first-note");
     if (state.notes.length >= 10) celebrate("ten-notes");
     if (state.streakGained) {
