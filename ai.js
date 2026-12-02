@@ -1,6 +1,6 @@
 // ai.js — client-side AI calls via Google Gemini (free tier).
 // Calls the Gemini API directly from the browser using the key in ai-config.js.
-// Tasks: notes | lesson | flashcards | quiz | chat | quizchat | ask | merge | specialist | document | image | audio
+// Tasks: notes | lesson | flashcards | quiz | test | testgrade | chat | quizchat | ask | merge | specialist | document | image | audio
 // Field specialties (lens + signature tool) live in FIELDS, applied via payload.field.
 import { GEMINI_MODEL } from "./ai-config.js";
 
@@ -70,6 +70,29 @@ Return ONLY a JSON array of objects shaped exactly:
 Rules: exactly 4 options per question; "answer" is the 0-based index of the correct option; base every question strictly on the provided material. The exact number of questions and the required difficulty level are specified below — follow them precisely.
 Write any mathematical notation in the question, options and explanation as inline LaTeX wrapped in single dollar signs — e.g. $\\frac{a}{b}$, $x^2$, $\\sqrt{2}$, $\\neq$ — never a bare backslash command outside dollar signs.`;
 
+const TEST_SYSTEM = `You are an examiner writing a realistic PRACTICE TEST from the student's material — like a teacher setting an exam paper for them to sit.
+Return ONLY a JSON array of question objects. Each object is ONE of these shapes:
+- Multiple choice: {"type":"mcq","question":"string","options":["a","b","c","d"],"answer":<0-based index of the correct option>,"points":1}
+- True / false:    {"type":"truefalse","question":"a statement to judge true or false","answer":true,"points":1}
+- Short answer:    {"type":"short","question":"string","model":"the ideal 1–3 sentence answer","points":2}
+- Long answer:     {"type":"long","question":"an explain / compare / derive / discuss question","model":"a model answer, OR the key points a full-mark answer must cover","points":5}
+Rules:
+- Build a BALANCED paper that MIXES the types and rises in difficulty: open with a few multiple-choice / true-false to warm up, then short-answer, then one or two longer written questions at the end.
+- Base every question strictly on the provided material. Every "model" answer must be correct and self-contained.
+- "points" is how many marks the question is worth (harder/longer = more).
+- Write any mathematical notation as inline LaTeX wrapped in single dollar signs — e.g. $\\frac{a}{b}$, $x^2$, $\\neq$ — never a bare backslash command outside dollar signs.
+The exact number of questions and the overall difficulty are specified below — follow them.`;
+
+const TESTGRADE_SYSTEM = `You are a fair, encouraging examiner marking a student's written answers on a practice test. For each answer you get the question, the marks available, the model answer (or key points a full answer must cover), and the student's answer.
+Return ONLY a JSON object:
+{"items":[{"i":<the question index exactly as given>,"awarded":<integer marks, 0..max>,"verdict":"correct"|"partial"|"incorrect","feedback":"1–2 sentences: what was right, and what was missing or wrong"}],"overall":"2–3 encouraging sentences on how they did overall and what to review next"}
+Marking rules:
+- Reward correct understanding even when worded differently or informally; never require the model answer's exact words.
+- Give PARTIAL credit when some key points are present and others are missing.
+- Be fair but honest: a wrong or blank answer gets 0 marks and a brief reason — do not invent credit.
+- "awarded" must be between 0 and that question's marks; "verdict" is "correct" for full marks, "partial" for some, "incorrect" for none.
+Judge only against the provided material and model answers.`;
+
 const CHAT_SYSTEM = `You are a friendly, sharp study tutor. Answer the student's questions using their study notes below as your primary source. Be clear and concise, use short examples where they help, and format with Markdown when useful. If the notes don't cover something, say so briefly and then give your best general explanation. Don't make up specifics that would appear in their course if they aren't in the notes.`;
 
 const QUIZCHAT_SYSTEM = `You are a sharp, encouraging quiz tutor. The student is reviewing a specific multiple-choice quiz built from their study material. Below you are given their study material, the quiz (each question with its options, the correct answer, and an explanation), and which option the student picked for each question (if any).
@@ -133,6 +156,8 @@ const TASKS = {
   video:      { system: LESSON_SYSTEM,     max_tokens: 8000, json: false },
   flashcards: { system: FLASHCARDS_SYSTEM, max_tokens: 6000, json: true },
   quiz:       { system: QUIZ_SYSTEM,       max_tokens: 8000, json: true },
+  test:       { system: TEST_SYSTEM,       max_tokens: 8000, json: true },
+  testgrade:  { system: TESTGRADE_SYSTEM,  max_tokens: 4000, json: true },
   chat:       { system: CHAT_SYSTEM,       max_tokens: 4000, json: false },
   quizchat:   { system: QUIZCHAT_SYSTEM,   max_tokens: 4000, json: false },
   ask:        { system: ASK_SYSTEM,        max_tokens: 4000, json: false },
@@ -320,7 +345,7 @@ function canonicalYouTube(url) {
 // Concrete, prescriptive difficulty rubric. This is deliberately strong and
 // specific — vague directives produce levels that all feel the same.
 function difficultyDirective(task, d) {
-  const quiz = task === "quiz";
+  const quiz = task === "quiz" || task === "test";
   if (d === "Easy") {
     return quiz
       ? `\n\nDIFFICULTY — EASY (this is the single most important constraint). Every question must test simple, direct recall of a fact, definition, or term stated explicitly in the material; the correct answer should be findable almost word-for-word in the source. Use one-step "What is…/Which of these is…" questions. Make the three wrong options clearly and obviously incorrect, so a student who read the material once can rule them out. Do NOT require reasoning, application, or combining ideas.`
@@ -341,6 +366,7 @@ function countDirective(task, n) {
   const c = Math.max(3, Math.min(40, parseInt(n, 10) || 0));
   if (!c) return "";
   if (task === "quiz") return `\n\nCOUNT: Create exactly ${c} questions — no more, no fewer.`;
+  if (task === "test") return `\n\nCOUNT: Create exactly ${c} questions in total — no more, no fewer — across the mix of types.`;
   return `\n\nCOUNT: Create exactly ${c} flashcards — no more, no fewer.`;
 }
 
@@ -428,6 +454,18 @@ function buildBody(task, payload, cfg) {
     return { system_instruction: { parts: [{ text: cfg.system }] }, contents: [{ role: "user", parts }], generationConfig };
   }
 
+  if (task === "testgrade") {
+    // Mark the student's written answers. Each item carries the question, the
+    // marks available, the model answer / key points, and the student's answer.
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    const material = String(payload?.source || "").slice(0, 12000);
+    const body = items.map((it) =>
+      `Q${(it.i ?? 0) + 1} [index ${it.i ?? 0}] — worth ${it.points || 1} mark${(it.points || 1) === 1 ? "" : "s"}\nQUESTION: ${it.question}\nMODEL ANSWER / KEY POINTS: ${it.model || "(judge against the study material)"}\nSTUDENT ANSWER: ${it.answer && String(it.answer).trim() ? it.answer : "(left blank)"}`
+    ).join("\n\n");
+    const text = `STUDY MATERIAL (for reference):\n${material}\n\nMARK THESE ANSWERS:\n${body}`;
+    return { system_instruction: { parts: [{ text: cfg.system }] }, contents: [{ role: "user", parts: [{ text }] }], generationConfig };
+  }
+
   if (task === "specialist") {
     // The system prompt is the selected field's signature tool.
     const f = FIELDS[payload?.field];
@@ -442,7 +480,7 @@ function buildBody(task, payload, cfg) {
   let sys = cfg.system;
   // Field "lens": prepend a specialist persona so generation is re-toned to the field.
   { const f = FIELDS[payload?.field]; if (f && f.lens) sys = `${f.lens}\n\n${sys}`; }
-  if (task === "flashcards" || task === "quiz") {
+  if (task === "flashcards" || task === "quiz" || task === "test") {
     if (payload?.difficulty) sys += difficultyDirective(task, payload.difficulty);
     if (payload?.count) sys += countDirective(task, payload.count);
   }
@@ -487,7 +525,8 @@ function tuneCall(task) {
     // Synthesising several notes into one is a larger single generation.
     return { timeoutMs: 90_000, attemptsPrimary: 2, attemptsFallback: 1, maxModels: 3 };
   }
-  if (task === "specialist") {
+  if (task === "specialist" || task === "test") {
+    // A full mixed-format test paper is a larger single generation.
     return { timeoutMs: 75_000, attemptsPrimary: 2, attemptsFallback: 1, maxModels: 3 };
   }
   return { timeoutMs: 45_000, attemptsPrimary: 4, attemptsFallback: 2, maxModels: MODEL_CHAIN.length };

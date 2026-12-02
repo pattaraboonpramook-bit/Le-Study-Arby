@@ -644,8 +644,8 @@ const setSubject = (id, s) => {
 // Study-tools bar (difficulty + how many) for the Flashcards / Quiz tabs.
 function toolsBar(kind) {
   const cur = getDifficulty();
-  const label = kind === "quiz" ? "Questions" : "Cards";
-  const n = getCount(kind, kind === "quiz" ? 8 : 10);
+  const label = kind === "flashcards" ? "Cards" : "Questions";
+  const n = getCount(kind, kind === "flashcards" ? 10 : 8);
   const counts = [5, 8, 10, 15, 20, 25];
   const diff = ["Easy", "Medium", "Hard"].map((d) => `<button class="diff-opt ${d === cur ? "active" : ""}" data-diff="${d}">${d}</button>`).join("");
   const nums = counts.map((c) => `<button class="num-opt ${c === n ? "active" : ""}" data-kind="${kind}" data-count="${c}">${c}</button>`).join("");
@@ -2115,6 +2115,7 @@ function openNoteObject(note) {
   state.feynmanText = "";
   state.podcastScript = getPodcastLS(note.id);
   state.advanced = getAdvancedLS(note.id);
+  state.test = getTestLS(note.id); // { questions, answers, result } | null
   ttsState = { playing: false, paused: false, rate: 1, volume: getPodVolume(), curTurn: 0 };
   render();
 }
@@ -2123,7 +2124,7 @@ function openNoteObject(note) {
 // tools (folded into one "✦ Study" menu to keep the bar calm instead of a
 // scrolling strip of eight equal choices).
 const READ_TABS = [["notes", "Notes"], ["mainpoints", "Main Points"], ["advanced", "Advanced"]];
-const STUDY_TABS = [["flashcards", "Flashcards", "🎴"], ["quiz", "Quiz", "✓"], ["teach", "Teach-back", "🗣"], ["podcast", "Podcast", "🎙"], ["chat", "Chat", "💬"]];
+const STUDY_TABS = [["flashcards", "Flashcards", "🎴"], ["quiz", "Quiz", "✓"], ["test", "Test", "📝"], ["teach", "Teach-back", "🗣"], ["podcast", "Podcast", "🎙"], ["chat", "Chat", "💬"]];
 
 function noteHTML() {
   const n = state.current;
@@ -2237,6 +2238,7 @@ function renderNotePanel() {
   else if (tab === "mainpoints") { p.innerHTML = mainPointsTabHTML(); wireAdvanced(); }
   else if (tab === "flashcards") { p.innerHTML = flashTabHTML(); wireFlash(); }
   else if (tab === "quiz") { p.innerHTML = quizTabHTML(); wireQuiz(); }
+  else if (tab === "test") { p.innerHTML = testTabHTML(); wireTest(); }
   else if (tab === "teach") { p.innerHTML = teachTabHTML(); wireTeach(); }
   else if (tab === "podcast") { p.innerHTML = podcastTabHTML(); wirePodcast(); }
   else if (tab === "chat") { p.innerHTML = `<div class="empty"><div class="spinner" style="margin:0 auto"></div></div>`; loadAndRenderChat(); }
@@ -2822,6 +2824,205 @@ async function generateQuiz() {
     state.quiz = { answers: {} };
     renderNotePanel();
     award(6); markTool("quiz");
+  } catch (err) { toast(err.message, "error"); } finally { busy(false); }
+}
+
+// ── Test tab ─────────────────────────────────────────────────────────────────
+// A mixed-format practice paper (multiple-choice + true/false + written short &
+// long answers). Objective questions are marked locally; the written answers are
+// sent to Gemini, which marks them like a teacher (marks + per-answer feedback +
+// a model answer). Stored per-device in localStorage, so no DB migration needed.
+const getTestLS = (id) => { try { const s = localStorage.getItem("recall_test_" + id); return s ? JSON.parse(s) : null; } catch { return null; } };
+const setTestLS = (id, obj) => { try { localStorage.setItem("recall_test_" + id, JSON.stringify(obj)); } catch {} };
+
+const qPoints = (q) => Math.max(1, parseInt(q && q.points, 10) || (q && q.type === "long" ? 5 : q && q.type === "short" ? 2 : 1));
+const testMaxMarks = (qs) => qs.reduce((s, q) => s + qPoints(q), 0);
+function isAnswered(q, a) {
+  if (q.type === "mcq" || q.type === "truefalse") return Number.isInteger(a);
+  return typeof a === "string" && a.trim().length > 0;
+}
+// Validate + normalise the model's test (true/false becomes a 2-option MCQ).
+function normalizeTest(arr) {
+  const out = [];
+  for (const q of (arr || [])) {
+    if (!q || typeof q.question !== "string" || !q.question.trim()) continue;
+    const type = ["mcq", "truefalse", "short", "long"].includes(q.type)
+      ? q.type : (Array.isArray(q.options) ? "mcq" : "short");
+    if (type === "truefalse") {
+      const ans = (q.answer === true || q.answer === "true" || q.answer === 0) ? 0 : 1;
+      out.push({ type, question: q.question, options: ["True", "False"], answer: ans, points: qPoints(q) });
+    } else if (type === "mcq") {
+      if (!Array.isArray(q.options) || q.options.length < 2) continue;
+      let a = Number.isInteger(q.answer) ? q.answer : 0;
+      if (a < 0 || a >= q.options.length) a = 0;
+      out.push({ type, question: q.question, options: q.options.map(String), answer: a, points: qPoints(q) });
+    } else {
+      out.push({ type, question: q.question, model: typeof q.model === "string" ? q.model : "", points: qPoints(q) });
+    }
+  }
+  return out;
+}
+
+const TEST_FOCUS_PH = "Tell the test what to cover — e.g. “chapter 3 only”, “more written questions than multiple-choice”, “test applying the formulas, not just definitions”.";
+function testTabHTML() {
+  const n = state.current;
+  const material = (n.notes_md || n.transcript || "").trim();
+  if (!material) {
+    return genCTA("📝", "Nothing to test yet", "Generate notes first, then sit a mixed practice test on them.", "gen-notes-test", "Go to Notes");
+  }
+  const t = state.test;
+  if (!t || !Array.isArray(t.questions) || !t.questions.length) {
+    return toolsBar("test") + focusBoxHTML("test", TEST_FOCUS_PH)
+      + genCTA("📝", "No test yet", "Gemini writes you a mixed practice paper — multiple-choice, true/false and written questions — then marks your written answers like a teacher.", "gen-test", "Make a practice test");
+  }
+  const questions = t.questions;
+  const answers = t.answers || {};
+  const result = t.result || null;
+
+  const cards = questions.map((q, qi) => testQuestionHTML(q, qi, answers, result)).join("");
+
+  let head;
+  if (result) {
+    const pct = result.max ? Math.round((result.awarded / result.max) * 100) : 0;
+    const ring = pct >= 80 ? "var(--good)" : pct >= 50 ? "var(--accent-2)" : "var(--bad)";
+    head = `<div class="test-score">
+      <div class="score-ring" style="--val:${pct};--ring:${ring}"><span>${pct}<small>%</small></span></div>
+      <div class="test-score-tx">
+        <div class="test-score-mk">${result.awarded} / ${result.max} marks</div>
+        ${result.overall ? `<p>${escapeHtml(mathify(result.overall))}</p>` : ""}
+      </div></div>`;
+  } else {
+    const done = questions.filter((q, i) => isAnswered(q, answers[i])).length;
+    head = `<div class="test-head-row"><span class="test-progress">${done} / ${questions.length} answered · ${testMaxMarks(questions)} marks total</span></div>`;
+  }
+
+  const action = result
+    ? `<div class="test-actions"><button class="btn btn-outline btn-sm" id="test-retake">↻ Retake this test</button><button class="btn btn-outline btn-sm" id="test-new">✦ New test</button></div>`
+    : `<div class="test-submit"><button class="btn btn-primary" id="test-submit">✓ Submit for marking</button></div>`;
+
+  return toolsBar("test") + focusBoxHTML("test", TEST_FOCUS_PH)
+    + `<div class="panel test">${head}${cards}${action}</div>`;
+}
+
+const TEST_TYPE_LABEL = { mcq: "Multiple choice", truefalse: "True / false", short: "Short answer", long: "Long answer" };
+function testQuestionHTML(q, qi, answers, result) {
+  const pts = qPoints(q);
+  const r = result ? (result.perQuestion && result.perQuestion[qi]) || null : null;
+  const badge = r
+    ? `<span class="test-mark ${r.verdict}">${r.awarded}/${pts}</span>`
+    : `<span class="test-pts">${pts} mark${pts === 1 ? "" : "s"}</span>`;
+  const head = `<div class="test-q-head"><span class="test-type">${TEST_TYPE_LABEL[q.type] || ""}</span>${badge}</div>
+    <div class="q">${qi + 1}. ${escapeHtml(mathify(q.question))}</div>`;
+
+  let body = "";
+  if (q.type === "mcq" || q.type === "truefalse") {
+    body = `<div class="q-opts">${(q.options || []).map((opt, oi) => {
+      let cls = "q-opt", tick = q.type === "truefalse" ? "" : String.fromCharCode(65 + oi), dis = "";
+      if (r) {
+        dis = "disabled";
+        if (oi === q.answer) { cls += " correct"; tick = "✓"; }
+        else if (oi === answers[qi]) { cls += " wrong"; tick = "✕"; }
+      } else if (answers[qi] === oi) { cls += " selected"; }
+      return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${dis}><span class="tick">${tick}</span><span>${escapeHtml(mathify(opt))}</span></button>`;
+    }).join("")}</div>`;
+  } else if (!r) {
+    body = q.type === "long"
+      ? `<textarea class="input test-textarea" data-q="${qi}" placeholder="Write your answer…">${escapeHtml(answers[qi] || "")}</textarea>`
+      : `<input class="input test-input" data-q="${qi}" placeholder="Your answer…" value="${escapeHtml(answers[qi] || "")}" />`;
+  } else {
+    const ua = answers[qi];
+    const has = typeof ua === "string" && ua.trim();
+    body = `<div class="test-ans ${r.verdict}"><span class="test-ans-lbl">Your answer</span><div>${has ? escapeHtml(mathify(ua)) : "<em>(left blank)</em>"}</div></div>`;
+    if (r.feedback) body += `<div class="test-fb"><strong>Feedback:</strong> ${escapeHtml(mathify(r.feedback))}</div>`;
+    if (q.model) body += `<details class="test-model"><summary>Model answer</summary><div class="prose">${mdToHtml(mathify(q.model))}</div></details>`;
+  }
+  return `<div class="test-q">${head}${body}</div>`;
+}
+
+function wireTest() {
+  $$(".diff-opt").forEach((b) => (b.onclick = () => { setDifficulty(b.dataset.diff); renderNotePanel(); }));
+  $$(".num-opt").forEach((b) => (b.onclick = () => { setCount(b.dataset.kind, +b.dataset.count); renderNotePanel(); }));
+  const gN = $("#gen-notes-test"); if (gN) { gN.onclick = () => { state.noteTab = "notes"; renderNotePanel(); syncTabActive(); }; return; }
+  const g = $("#gen-test"); if (g) { g.onclick = () => generateTest(); return; }
+
+  const t = state.test;
+  const graded = t && t.result;
+  if (t && !graded) {
+    $$(".test .q-opt").forEach((b) => (b.onclick = () => {
+      state.test.answers[+b.dataset.q] = +b.dataset.o;
+      setTestLS(state.current.id, state.test);
+      renderNotePanel();
+    }));
+    $$(".test-input, .test-textarea").forEach((el) => {
+      el.oninput = () => { state.test.answers[+el.dataset.q] = el.value; };
+      el.onblur = () => { setTestLS(state.current.id, state.test); };
+    });
+    const sub = $("#test-submit"); if (sub) sub.onclick = submitTest;
+  }
+  const rt = $("#test-retake"); if (rt) rt.onclick = () => { state.test.result = null; state.test.answers = {}; setTestLS(state.current.id, state.test); renderNotePanel(); };
+  const nw = $("#test-new"); if (nw) nw.onclick = () => generateTest();
+}
+
+async function generateTest() {
+  const n = state.current;
+  busy(true, "Setting your practice test…");
+  try {
+    const result = await aiGenerate("test", { source: n.notes_md || n.transcript, difficulty: getDifficulty(), count: getCount("test", 8), context: getFocus(n.id, "test"), field: getField(n.id) });
+    const questions = normalizeTest(Array.isArray(result) ? result : []);
+    if (!questions.length) throw new Error("No test was generated. Try again.");
+    state.test = { questions, answers: {}, result: null };
+    setTestLS(n.id, state.test);
+    renderNotePanel();
+    award(6); markTool("test");
+  } catch (err) { toast(err.message, "error"); } finally { busy(false); }
+}
+
+async function submitTest() {
+  const t = state.test;
+  if (!t || !Array.isArray(t.questions)) return;
+  const qs = t.questions, answers = t.answers || {};
+  const blank = qs.filter((q, i) => !isAnswered(q, answers[i])).length;
+  if (blank && !window.confirm(`${blank} question${blank === 1 ? " is" : "s are"} unanswered. Submit for marking anyway?`)) return;
+
+  // Mark objective questions locally; collect written ones for Gemini.
+  const perQuestion = {};
+  const written = [];
+  qs.forEach((q, i) => {
+    const pts = qPoints(q);
+    if (q.type === "mcq" || q.type === "truefalse") {
+      const ok = answers[i] === q.answer;
+      perQuestion[i] = { awarded: ok ? pts : 0, max: pts, verdict: ok ? "correct" : "incorrect",
+        feedback: ok ? "Correct." : `The correct answer is ${q.type === "truefalse" ? (q.options[q.answer]) : String.fromCharCode(65 + q.answer)}.` };
+    } else {
+      written.push({ i, question: q.question, model: q.model || "", points: pts, answer: typeof answers[i] === "string" ? answers[i] : "" });
+    }
+  });
+
+  busy(true, written.length ? "Marking your test…" : "Marking…");
+  try {
+    let overall = "";
+    if (written.length) {
+      const graded = await aiGenerate("testgrade", { items: written, source: state.current.notes_md || state.current.transcript });
+      const gitems = (graded && Array.isArray(graded.items)) ? graded.items : [];
+      if (graded && typeof graded.overall === "string") overall = graded.overall;
+      const byIdx = new Map(gitems.map((it) => [Number(it.i), it]));
+      for (const w of written) {
+        const gg = byIdx.get(w.i) || {};
+        const awarded = Math.max(0, Math.min(w.points, parseInt(gg.awarded, 10) || 0));
+        const verdict = ["correct", "partial", "incorrect"].includes(gg.verdict)
+          ? gg.verdict : (awarded >= w.points ? "correct" : awarded > 0 ? "partial" : "incorrect");
+        perQuestion[w.i] = { awarded, max: w.points, verdict, feedback: typeof gg.feedback === "string" ? gg.feedback : "" };
+      }
+    }
+    const awarded = qs.reduce((s, q, i) => s + (perQuestion[i] ? perQuestion[i].awarded : 0), 0);
+    const max = testMaxMarks(qs);
+    state.test.result = { awarded, max, perQuestion, overall };
+    setTestLS(state.current.id, state.test);
+    renderNotePanel();
+    const pct = max ? awarded / max : 0;
+    if (pct >= 0.7) confetti();
+    award(6 + Math.round(pct * 10)); markTool("test");
+    $(".test-score")?.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
 

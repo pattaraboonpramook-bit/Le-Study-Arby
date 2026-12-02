@@ -660,6 +660,44 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
   padding: 26px; box-shadow: var(--shadow); }
 .quiz-score .num { font-family: var(--font-display); font-size: 2.6rem; font-weight: 700; color: var(--accent); }
 
+/* Test — mixed practice paper (MCQ + true/false + written, teacher-marked) */
+.test { display: flex; flex-direction: column; gap: 16px; max-width: 680px; margin: 0 auto; }
+.test-head-row { display: flex; justify-content: flex-end; }
+.test-progress { font-size: .82rem; font-weight: 700; color: var(--text-2); background: var(--surface-2); border-radius: 999px; padding: 5px 13px; }
+.test-q { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); }
+.test-q .q { font-weight: 600; font-size: 1.05rem; margin-bottom: 14px; }
+.test-q-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.test-type { font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.test-pts { font-size: .72rem; font-weight: 700; color: var(--text-2); background: var(--surface-2); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.test-mark { font-size: .76rem; font-weight: 800; border-radius: 999px; padding: 3px 11px; white-space: nowrap; }
+.test-mark.correct { color: var(--good); background: var(--good-weak); }
+.test-mark.partial { color: var(--accent-2); background: color-mix(in srgb, var(--accent-2) 16%, transparent); }
+.test-mark.incorrect { color: var(--bad); background: var(--bad-weak); }
+.test-textarea { min-height: 120px; resize: vertical; }
+.test-input, .test-textarea { margin-top: 2px; }
+.test-ans { border-left: 3px solid var(--border); background: var(--surface-2); border-radius: 0 10px 10px 0; padding: 10px 14px; }
+.test-ans.correct { border-left-color: var(--good); }
+.test-ans.partial { border-left-color: var(--accent-2); }
+.test-ans.incorrect { border-left-color: var(--bad); }
+.test-ans-lbl { display: block; font-size: .66rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.test-fb { margin-top: 10px; font-size: .92rem; color: var(--text-2); line-height: 1.55; }
+.test-fb strong { color: var(--text); }
+.test-model { margin-top: 10px; }
+.test-model > summary { cursor: pointer; font-weight: 600; font-size: .86rem; color: var(--accent); list-style: none; user-select: none; }
+.test-model > summary::-webkit-details-marker { display: none; }
+.test-model > summary::before { content: "▸ "; }
+.test-model[open] > summary::before { content: "▾ "; }
+.test-model .prose { font-size: .92rem; margin-top: 8px; max-width: none; }
+.test-score { display: flex; align-items: center; gap: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); flex-wrap: wrap; }
+.test-score .score-ring { width: 92px; height: 92px; flex: none; }
+.test-score .score-ring span { font-size: 1.6rem; }
+.test-score-tx { flex: 1; min-width: 200px; }
+.test-score-mk { font-family: var(--font-display); font-optical-sizing: auto; font-weight: 600; font-size: 1.5rem; letter-spacing: -0.01em; }
+.test-score-tx p { color: var(--text-2); margin-top: 4px; font-size: .92rem; line-height: 1.55; }
+.test-submit { position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); }
+.test-submit .btn { width: 100%; }
+.test-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
 /* Advanced (Main Points + Deep Dive) */
 .advanced { max-width: 760px; margin: 0 auto; }
 .adv-section { margin-bottom: 30px; }
