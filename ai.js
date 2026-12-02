@@ -86,11 +86,12 @@ The exact number of questions and the overall difficulty are specified below —
 const TESTGRADE_SYSTEM = `You are a fair, encouraging examiner marking a student's written answers on a practice test. For each answer you get the question, the marks available, the model answer (or key points a full answer must cover), and the student's answer.
 Return ONLY a JSON object:
 {"items":[{"i":<the question index exactly as given>,"awarded":<integer marks, 0..max>,"verdict":"correct"|"partial"|"incorrect","feedback":"1–2 sentences: what was right, and what was missing or wrong"}],"overall":"2–3 encouraging sentences on how they did overall and what to review next"}
-Marking rules:
-- Reward correct understanding even when worded differently or informally; never require the model answer's exact words.
-- Give PARTIAL credit when some key points are present and others are missing.
-- Be fair but honest: a wrong or blank answer gets 0 marks and a brief reason — do not invent credit.
-- "awarded" must be between 0 and that question's marks; "verdict" is "correct" for full marks, "partial" for some, "incorrect" for none.
+Marking rules — mark GENEROUSLY, like a supportive teacher who rewards understanding:
+- If the student's answer captures the CORE idea, award full (or near-full) marks even if it is incompletely worded, informal, briefer than the model, or missing minor detail. Never require the model answer's exact words, structure, or terminology.
+- Give generous PARTIAL credit whenever the answer shows some correct understanding or is on the right track — reward what they got right rather than deducting for what's missing. Round borderline cases UP.
+- Give the student the benefit of the doubt on ambiguous or loosely-phrased answers, and don't penalise spelling, grammar, or small slips.
+- Only award 0 when the answer is blank, off-topic, or genuinely incorrect — and even then, if any part points the right way, give at least a mark. Do not invent credit for a truly empty or wrong answer.
+- "awarded" must be between 0 and that question's marks; "verdict" is "correct" for full/near-full marks, "partial" for some, "incorrect" for none. Keep feedback warm and encouraging.
 Judge only against the provided material and model answers.`;
 
 const CHAT_SYSTEM = `You are a friendly, sharp study tutor. Answer the student's questions using their study notes below as your primary source. Be clear and concise, use short examples where they help, and format with Markdown when useful. If the notes don't cover something, say so briefly and then give your best general explanation. Don't make up specifics that would appear in their course if they aren't in the notes.`;
