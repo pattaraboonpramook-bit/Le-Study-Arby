@@ -64,11 +64,12 @@ Return ONLY a JSON array of objects shaped exactly:
 Cover the most important, testable ideas. Fronts must be answerable from the material; backs should be short and precise. The exact number of cards and the required difficulty level are specified below — follow them precisely.
 Write any mathematical notation as inline LaTeX wrapped in single dollar signs — e.g. $\\frac{a}{b}$, $x^2$, $\\sqrt{2}$, $\\neq$ — never a bare backslash command outside dollar signs.`;
 
-const QUIZ_SYSTEM = `You create a multiple-choice quiz from the student's material.
-Return ONLY a JSON array of objects shaped exactly:
-{"question": "string", "options": ["a","b","c","d"], "answer": 0, "explanation": "why the correct option is right"}
-Rules: exactly 4 options per question; "answer" is the 0-based index of the correct option; base every question strictly on the provided material. The exact number of questions and the required difficulty level are specified below — follow them precisely.
-Write any mathematical notation in the question, options and explanation as inline LaTeX wrapped in single dollar signs — e.g. $\\frac{a}{b}$, $x^2$, $\\sqrt{2}$, $\\neq$ — never a bare backslash command outside dollar signs.`;
+const QUIZ_SYSTEM = `You create a practice quiz from the student's material. Most questions are multiple-choice, plus 1–3 short WRITTEN questions for deeper recall.
+Return ONLY a JSON array of question objects. Each object is ONE of:
+- Multiple choice: {"type":"mcq","question":"string","options":["a","b","c","d"],"answer":<0-based index of the correct option>,"explanation":"why the correct option is right"}
+- Written:         {"type":"short","question":"a question to answer in 1–3 sentences","model":"the ideal answer","points":2}
+Rules: exactly 4 options per multiple-choice question; "answer" is the 0-based index of the correct option; make MOST questions multiple-choice and include 1–3 written questions placed LAST; base every question strictly on the provided material. The exact TOTAL number of questions and the required difficulty level are specified below — follow them precisely.
+Write any mathematical notation as inline LaTeX wrapped in single dollar signs — e.g. $\\frac{a}{b}$, $x^2$, $\\sqrt{2}$, $\\neq$ — never a bare backslash command outside dollar signs.`;
 
 const TEST_SYSTEM = `You are an examiner writing a realistic PRACTICE TEST from the student's material — like a teacher setting an exam paper for them to sit.
 Return ONLY a JSON array of question objects. Each object is ONE of these shapes:
@@ -406,8 +407,9 @@ function buildBody(task, payload, cfg) {
   if (task === "image") {
     // Gemini reads photos/scans of study material (textbook pages, slides, handwriting, diagrams).
     const images = Array.isArray(payload?.images) ? payload.images : [];
+    const extra = String(payload?.extraText || "").slice(0, MAX_SOURCE);
     const parts = images.slice(0, 10).map((img) => ({ inline_data: { mime_type: img.mime || "image/jpeg", data: img.data } }));
-    parts.push({ text: "These images are photos or scans of study material — textbook pages, slides, handwritten notes, or diagrams. Read ALL of them carefully: transcribe the text accurately, describe any important diagrams or figures, and turn everything into clean, organised study notes following the system instructions." });
+    parts.push({ text: `These images are photos or scans of study material — textbook pages, slides, handwritten notes, or diagrams. Read ALL of them carefully: transcribe the text accurately, describe any important diagrams or figures, and turn everything into clean, organised study notes following the system instructions.${extra ? `\n\nThe student also attached this text, which belongs with the material:\n\n${extra}` : ""}` });
     return { system_instruction: { parts: [{ text: cfg.system }] }, contents: [{ role: "user", parts }], generationConfig };
   }
 

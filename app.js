@@ -1501,6 +1501,8 @@ function captureHTML() {
   } else if (mode === "file") {
     const items = state.files.map((f, i) =>
       `<div class="filechip"><span class="fc-ic">${f.kind === "pdf" ? "📕" : "📄"}</span><span class="fc-name">${escapeHtml(f.name)}</span><span class="fc-size">${fmtSize(f.size)}</span><button class="filerm" data-i="${i}" title="Remove" aria-label="Remove">✕</button></div>`).join("");
+    const scans = state.images.map((im, i) =>
+      `<div class="imgthumb"><img src="${im.url}" alt="" /><button class="imgrm" data-i="${i}" title="Remove" aria-label="Remove">✕</button></div>`).join("");
     body = `<label class="dropzone" id="filedrop">
         <input type="file" id="file-input" accept=".pdf,.txt,.md,.markdown,.csv,application/pdf,text/plain,text/markdown,text/csv" multiple hidden />
         <div class="dz-ic">📎</div>
@@ -1508,7 +1510,9 @@ function captureHTML() {
         <div class="dz-sub">PDFs and text files — including from Google Drive, iCloud, or Files on your phone. I'll read them into notes.</div>
       </label>
       ${driveEnabled() ? `<button class="btn btn-outline drive-btn" id="drive-btn" type="button">📁 Import from Google Drive</button>` : ""}
-      ${state.files.length ? `<div class="filelist">${items}</div>` : ""}`;
+      <button class="btn btn-outline cam-btn" id="file-cam" type="button">📸 Scan a page with the camera</button>
+      ${state.files.length ? `<div class="filelist">${items}</div>` : ""}
+      ${state.images.length ? `<div class="imggrid">${scans}</div>` : ""}`;
   } else if (mode === "link") {
     body = `<label class="field-label" style="display:block;margin-bottom:6px">Web link</label>
       <input class="input" id="link-url" type="url" inputmode="url" autocomplete="off"
@@ -1527,7 +1531,7 @@ function captureHTML() {
   }
 
   const canTurbo = state.transcript.trim().length > 0 || mode === "paste" || mode === "youtube"
-    || (mode === "image" && state.images.length > 0) || (mode === "file" && state.files.length > 0)
+    || (mode === "image" && state.images.length > 0) || (mode === "file" && (state.files.length > 0 || state.images.length > 0))
     || (mode === "link" && (state.linkUrl || "").trim().length > 0)
     || (mode === "audio" && !!state.audio);
   const turboLabel = mode === "youtube" ? "✺ Make lesson"
@@ -1564,6 +1568,8 @@ function wireCapture() {
   if (imgInput) imgInput.onchange = () => { addImages(imgInput.files); imgInput.value = ""; };
   const camBtn = $("#cam-btn");
   if (camBtn) camBtn.onclick = () => openCamera();
+  const fileCam = $("#file-cam");
+  if (fileCam) fileCam.onclick = () => openCamera();
   $$(".imgrm").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); state.images.splice(+b.dataset.i, 1); renderView(); }));
 
   const fileInput = $("#file-input");
@@ -2038,11 +2044,17 @@ async function runTurbo() {
   let task, payload, transcript = "", busyLabel;
 
   if (mode === "file") {
-    if (!state.files.length) { toast("Add at least one file first.", "error"); return; }
+    if (!state.files.length && !state.images.length) { toast("Add a file or scan a page first.", "error"); return; }
     const pdfs = state.files.filter((f) => f.kind === "pdf");
     const texts = state.files.filter((f) => f.kind === "text");
     const extraText = texts.map((f) => `# ${f.name}\n\n${f.text}`).join("\n\n");
-    if (pdfs.length) {
+    if (state.images.length) {
+      // Scanned pages (optionally with any text files' content) → image pipeline.
+      task = "image";
+      payload = { images: state.images.map((i) => ({ mime: i.mime, data: i.data })), extraText };
+      transcript = extraText;
+      busyLabel = "Reading your scans…";
+    } else if (pdfs.length) {
       task = "document";
       payload = { docs: pdfs.map((f) => ({ mime: f.mime, data: f.data })), extraText };
       transcript = extraText; // PDFs carry no text transcript; keep any text files' content
@@ -2091,7 +2103,7 @@ async function runTurbo() {
     const notes_md = await aiGenerate(task, payload);
     const note = await createNote({
       title: titleFromMarkdown(notes_md, state.ytTitle || "Untitled note"),
-      source_type: mode === "file" ? "file" : mode === "image" ? "image" : mode === "link" ? "link" : mode === "audio" ? "audio" : isYouTube ? "youtube" : (mode === "record" ? "record" : "paste"),
+      source_type: mode === "file" ? (state.images.length ? "image" : "file") : mode === "image" ? "image" : mode === "link" ? "link" : mode === "audio" ? "audio" : isYouTube ? "youtube" : (mode === "record" ? "record" : "paste"),
       source_ref: state.sourceRef || null,
       transcript,
       notes_md,
@@ -2131,7 +2143,8 @@ function openNoteObject(note) {
   state.noteTab = "notes";
   state.notesEditing = false;
   state.fc = { order: srsOrder(note.id, note.flashcards || []), i: 0, flipped: false };
-  state.quiz = { answers: {} };
+  state.quiz = { answers: {}, writtenResult: null };
+  state.quizImages = {}; // quiz written-answer photos, in-session only
   state.chat = null;
   state.quizChat = [];
   state.feynman = null;
@@ -2441,7 +2454,7 @@ function openExplainer({ heading, seedQuestion, seedLabel }) {
 function explainQuizQuestion(qi) {
   const quiz = state.current.quiz || [];
   const q = quiz[qi];
-  if (!q) return;
+  if (!q || !Array.isArray(q.options)) return; // MCQ only
   const sel = state.quiz.answers[qi];
   const letters = q.options.map((o, i) => `${String.fromCharCode(65 + i)}. ${o}`).join("\n");
   const correct = String.fromCharCode(65 + q.answer);
@@ -2686,8 +2699,14 @@ async function generateFlashcards() {
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
 
-// Quiz tab
+// Quiz tab. A quiz is mostly multiple-choice but may also include a few written
+// questions (short/long) that are answered in text or with a photo of your work
+// and marked by Gemini on submit — MCQ-only quizzes behave exactly as before.
 const QUIZ_FOCUS_PH = "Tell the quiz what to focus on — e.g. “Only chapter 3; test dates and names, not definitions; add questions on the causes of the Revolution.”";
+const qIsWritten = (q) => q && (q.type === "short" || q.type === "long");
+const qIsMcq = (q) => q && !qIsWritten(q) && Array.isArray(q.options);
+const quizImgs = (qi) => (state.quizImages && state.quizImages[qi]) || [];
+
 function quizTabHTML() {
   const quiz = state.current.quiz || [];
   if (quiz.length === 0) {
@@ -2695,14 +2714,25 @@ function quizTabHTML() {
       + genCTA("❓", "No quiz yet", "Generate a practice quiz from your notes.", "gen-quiz", "Generate quiz");
   }
   const answered = state.quiz.answers;
-  const done = Object.keys(answered).length === quiz.length;
-  const score = quiz.reduce((s, q, i) => s + (answered[i] === q.answer ? 1 : 0), 0);
+  const wres = state.quiz.writtenResult; // written grading result | null
+  const hasWritten = quiz.some(qIsWritten);
+  const mcqIdx = quiz.map((q, i) => (qIsMcq(q) ? i : -1)).filter((i) => i >= 0);
+  const mcqTotal = mcqIdx.length;
+  const mcqAllAnswered = mcqIdx.every((i) => answered[i] !== undefined);
+  const mcqScore = quiz.reduce((s, q, i) => s + (qIsMcq(q) && answered[i] === q.answer ? 1 : 0), 0);
 
   const cards = quiz.map((q, qi) => {
+    if (qIsWritten(q)) {
+      const r = wres && wres.perQuestion ? wres.perQuestion[qi] : null;
+      const pts = qPoints(q);
+      const badge = r ? `<span class="test-mark ${r.verdict}">${r.awarded}/${pts}</span>` : `<span class="test-pts">${pts} mark${pts === 1 ? "" : "s"}</span>`;
+      const head = `<div class="test-q-head"><span class="test-type">Written</span>${badge}</div><div class="q">${qi + 1}. ${escapeHtml(mathify(q.question))}</div>`;
+      const bodyH = r ? writtenGradedHTML(answered[qi], quizImgs(qi), r, q.model) : writtenInputHTML(qi, q.type, answered[qi], quizImgs(qi), "qw");
+      return `<div class="q-card">${head}${bodyH}</div>`;
+    }
     const sel = answered[qi];
-    const opts = q.options.map((opt, oi) => {
-      let cls = "q-opt";
-      let tick = String.fromCharCode(65 + oi);
+    const opts = (q.options || []).map((opt, oi) => {
+      let cls = "q-opt", tick = String.fromCharCode(65 + oi);
       if (sel !== undefined) {
         if (oi === q.answer) { cls += " correct"; tick = "✓"; }
         else if (oi === sel) { cls += " wrong"; tick = "✕"; }
@@ -2718,14 +2748,25 @@ function quizTabHTML() {
     return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(mathify(q.question))}</div><div class="q-opts">${opts}</div>${explain}</div>`;
   }).join("");
 
-  const scoreCard = done
-    ? `<div class="quiz-score"><div class="num">${score}/${quiz.length}</div>
-        <p style="color:var(--text-2);margin:6px 0 14px">${score === quiz.length ? "Perfect! 🎉" : score >= quiz.length * 0.7 ? "Nicely done." : "Keep studying — review the explanations above."}</p>
-        <button class="btn btn-primary btn-sm" id="quiz-retake">↻ Retake</button></div>`
-    : "";
+  let scoreCard = "", action = "";
+  if (hasWritten) {
+    if (wres) {
+      let wMarks = 0, wMax = 0;
+      quiz.forEach((q, i) => { if (qIsWritten(q)) { wMax += qPoints(q); const r = wres.perQuestion[i]; if (r) wMarks += r.awarded; } });
+      scoreCard = `<div class="quiz-score"><div class="num">${mcqScore}/${mcqTotal}</div>
+        <p style="color:var(--text-2);margin:6px 0 12px">Multiple-choice: <strong>${mcqScore}/${mcqTotal}</strong> correct · Written: <strong>${wMarks}/${wMax}</strong> marks${wres.overall ? `<br>${escapeHtml(mathify(wres.overall))}` : ""}</p>
+        <button class="btn btn-primary btn-sm" id="quiz-retake">↻ Retake</button></div>`;
+    } else {
+      action = `<div class="test-submit"><button class="btn btn-primary" id="quiz-submit">✓ Submit written answers for marking</button></div>`;
+    }
+  } else if (mcqAllAnswered) {
+    scoreCard = `<div class="quiz-score"><div class="num">${mcqScore}/${mcqTotal}</div>
+      <p style="color:var(--text-2);margin:6px 0 14px">${mcqScore === mcqTotal ? "Perfect! 🎉" : mcqScore >= mcqTotal * 0.7 ? "Nicely done." : "Keep studying — review the explanations above."}</p>
+      <button class="btn btn-primary btn-sm" id="quiz-retake">↻ Retake</button></div>`;
+  }
 
-  return toolsBar("quiz") + focusBoxHTML("quiz", QUIZ_FOCUS_PH) + `<div class="panel quiz">${quizHistLine(state.current.id)}${cards}${scoreCard}
-    <div style="text-align:center"><button class="btn btn-outline btn-sm" id="regen-quiz">↻ New quiz</button></div></div>`
+  return toolsBar("quiz") + focusBoxHTML("quiz", QUIZ_FOCUS_PH) + `<div class="panel quiz">${quizHistLine(state.current.id)}${cards}${scoreCard}${action}
+    <div style="text-align:center;margin-top:10px"><button class="btn btn-outline btn-sm" id="regen-quiz">↻ New quiz</button></div></div>`
     + quizChatHTML();
 }
 
@@ -2767,19 +2808,31 @@ function wireQuiz() {
     if (state.quiz.answers[qi] !== undefined) return;
     state.quiz.answers[qi] = +b.dataset.o;
     const quiz = state.current.quiz || [];
-    const done = Object.keys(state.quiz.answers).length === quiz.length;
+    const hasWritten = quiz.some(qIsWritten);
+    const mcqIdx = quiz.map((q, i) => (qIsMcq(q) ? i : -1)).filter((i) => i >= 0);
+    // MCQ-only quizzes auto-score when every MCQ is answered; mixed quizzes
+    // score on "Submit for marking" (which also grades the written answers).
+    const done = !hasWritten && mcqIdx.every((i) => state.quiz.answers[i] !== undefined);
     if (done) {
-      const score = quiz.reduce((s, q, i) => s + (state.quiz.answers[i] === q.answer ? 1 : 0), 0);
-      pushQuizHist(state.current.id, score, quiz.length); // record before re-render so it shows
+      const score = quiz.reduce((s, q, i) => s + (qIsMcq(q) && state.quiz.answers[i] === q.answer ? 1 : 0), 0);
+      pushQuizHist(state.current.id, score, mcqIdx.length); // record before re-render so it shows
       renderNotePanel();
-      if (quiz.length && score / quiz.length >= 0.7) confetti();
+      if (mcqIdx.length && score / mcqIdx.length >= 0.7) confetti();
       award(4 + score * 2);
-      if (quiz.length && score === quiz.length) celebrate("quiz-ace");
+      if (mcqIdx.length && score === mcqIdx.length) celebrate("quiz-ace");
     } else {
       renderNotePanel();
     }
   }));
-  const rt = $("#quiz-retake"); if (rt) rt.onclick = () => { state.quiz = { answers: {} }; renderNotePanel(); };
+  // Written-answer controls (mixed quizzes): text, camera, upload, remove, submit.
+  $$(".qw-input, .qw-textarea").forEach((el) => { el.oninput = () => { state.quiz.answers[+el.dataset.q] = el.value; }; });
+  $$(".qw-cam").forEach((b) => (b.onclick = () => openCamera(answerCamTarget(state.quizImages, +b.dataset.q))));
+  $$(".qw-upload").forEach((b) => (b.onclick = () => { const fi = b.parentElement.querySelector(".qw-file"); if (fi) fi.click(); }));
+  $$(".qw-file").forEach((fi) => (fi.onchange = () => { addAnswerImages(state.quizImages, +fi.dataset.q, fi.files); fi.value = ""; }));
+  $$(".qw-imgrm").forEach((b) => (b.onclick = () => { const qi = +b.dataset.q, ii = +b.dataset.ii; if (state.quizImages[qi]) { state.quizImages[qi].splice(ii, 1); renderNotePanel(); } }));
+  const qsub = $("#quiz-submit"); if (qsub) qsub.onclick = submitQuizWritten;
+
+  const rt = $("#quiz-retake"); if (rt) rt.onclick = () => { state.quiz = { answers: {}, writtenResult: null }; state.quizImages = {}; renderNotePanel(); };
   const rq = $("#regen-quiz"); if (rq) rq.onclick = () => generateQuiz();
 
   const qcf = $("#quizchat-form");
@@ -2798,6 +2851,10 @@ function buildQuizChatContext() {
   const ans = (state.quiz && state.quiz.answers) || {};
   const L = (i) => String.fromCharCode(65 + i);
   const qText = quiz.map((q, i) => {
+    if (qIsWritten(q)) {
+      const typed = typeof ans[i] === "string" && ans[i].trim() ? ans[i] : "(not answered)";
+      return `Q${i + 1}. ${q.question}\n   (written answer)\n   Model answer: ${q.model || "—"}\n   Student wrote: ${typed}`;
+    }
     const chosen = ans[i] !== undefined ? `${L(ans[i])}) ${q.options[ans[i]]}` : "(not answered)";
     const opts = q.options.map((o, oi) => `${L(oi)}) ${o}`).join("   ");
     return `Q${i + 1}. ${q.question}\n   Options: ${opts}\n   Correct: ${L(q.answer)}) ${q.options[q.answer]}\n   Student chose: ${chosen}${q.explanation ? `\n   Explanation: ${q.explanation}` : ""}`;
@@ -2835,19 +2892,71 @@ async function onQuizChatSubmit(e) {
     toast(err.message, "error");
   } finally { quizChatBusy = false; }
 }
+// Accept both multiple-choice and written questions; drop malformed ones.
+function normalizeQuiz(arr) {
+  const out = [];
+  for (const q of (arr || [])) {
+    if (!q || typeof q.question !== "string" || !q.question.trim()) continue;
+    const written = (q.type === "short" || q.type === "long") || (!Array.isArray(q.options) && typeof q.model === "string");
+    if (written) {
+      out.push({ type: q.type === "long" ? "long" : "short", question: q.question, model: typeof q.model === "string" ? q.model : "", points: qPoints({ type: q.type, points: q.points }) });
+    } else {
+      if (!Array.isArray(q.options) || q.options.length < 2) continue;
+      let a = Number.isInteger(q.answer) ? q.answer : 0;
+      if (a < 0 || a >= q.options.length) a = 0;
+      out.push({ type: "mcq", question: q.question, options: q.options.map(String), answer: a, explanation: typeof q.explanation === "string" ? q.explanation : "" });
+    }
+  }
+  return out;
+}
+
 async function generateQuiz() {
   const n = state.current;
   busy(true, "Writing quiz questions…");
   try {
     const result = await aiGenerate("quiz", { source: n.notes_md || n.transcript, difficulty: getDifficulty(), count: getCount("quiz", 8), context: getFocus(n.id, "quiz"), field: getField(n.id) });
-    const quiz = (Array.isArray(result) ? result : []).filter(
-      (q) => q && q.question && Array.isArray(q.options) && q.options.length >= 2
-        && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.options.length);
+    const quiz = normalizeQuiz(Array.isArray(result) ? result : []);
     if (!quiz.length) throw new Error("No questions were generated. Try again.");
     await patchNote({ quiz });
-    state.quiz = { answers: {} };
+    state.quiz = { answers: {}, writtenResult: null };
+    state.quizImages = {};
     renderNotePanel();
     award(6); markTool("quiz");
+  } catch (err) { toast(err.message, "error"); } finally { busy(false); }
+}
+
+// Grade the quiz's written answers (MCQs are marked inline as they're answered).
+async function submitQuizWritten() {
+  const quiz = state.current.quiz || [];
+  const answers = state.quiz.answers || {};
+  const written = [];
+  quiz.forEach((q, i) => { if (qIsWritten(q)) written.push({ i, question: q.question, model: q.model || "", points: qPoints(q), answer: typeof answers[i] === "string" ? answers[i] : "", images: quizImgs(i) }); });
+  if (!written.length) return;
+  const blank = written.filter((w) => !String(w.answer).trim() && !w.images.length).length;
+  if (blank && !window.confirm(`${blank} written answer${blank === 1 ? " is" : "s are"} blank. Submit for marking anyway?`)) return;
+  busy(true, "Marking your written answers…");
+  try {
+    const graded = await aiGenerate("testgrade", { items: written, source: state.current.notes_md || state.current.transcript });
+    const gitems = (graded && Array.isArray(graded.items)) ? graded.items : [];
+    const overall = (graded && typeof graded.overall === "string") ? graded.overall : "";
+    const byIdx = new Map(gitems.map((it) => [Number(it.i), it]));
+    const perQuestion = {};
+    for (const w of written) {
+      const gg = byIdx.get(w.i) || {};
+      const awarded = Math.max(0, Math.min(w.points, parseInt(gg.awarded, 10) || 0));
+      const verdict = ["correct", "partial", "incorrect"].includes(gg.verdict) ? gg.verdict : (awarded >= w.points ? "correct" : awarded > 0 ? "partial" : "incorrect");
+      perQuestion[w.i] = { awarded, max: w.points, verdict, feedback: typeof gg.feedback === "string" ? gg.feedback : "", hadImage: (w.images && w.images.length) > 0 };
+    }
+    state.quiz.writtenResult = { perQuestion, overall };
+    renderNotePanel();
+    const mcqTotal = quiz.filter(qIsMcq).length;
+    const mcqScore = quiz.reduce((s, q, i) => s + (qIsMcq(q) && answers[i] === q.answer ? 1 : 0), 0);
+    const wMax = written.reduce((s, w) => s + w.points, 0);
+    const wMarks = written.reduce((s, w) => s + (perQuestion[w.i] ? perQuestion[w.i].awarded : 0), 0);
+    const pct = (mcqTotal + wMax) ? (mcqScore + wMarks) / (mcqTotal + wMax) : 0;
+    if (pct >= 0.7) confetti();
+    award(6 + Math.round(pct * 10)); markTool("quiz");
+    $(".quiz-score")?.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
 
@@ -2931,6 +3040,35 @@ function testTabHTML() {
     + `<div class="panel test">${head}${cards}${action}</div>`;
 }
 
+// Shared written-answer UI (used by Test questions and the quiz's written ones).
+// `prefix` namespaces the control classes so each tab wires its own handlers.
+function writtenInputHTML(qi, type, textVal, imgs, prefix) {
+  const full = imgs.length >= TEST_IMG_MAX;
+  const field = type === "long"
+    ? `<textarea class="input ${prefix}-textarea" data-q="${qi}" placeholder="Write your answer… (or attach a photo of your work)">${escapeHtml(textVal || "")}</textarea>`
+    : `<input class="input ${prefix}-input" data-q="${qi}" placeholder="Your answer… (or attach a photo)" value="${escapeHtml(textVal || "")}" />`;
+  const thumbs = imgs.length
+    ? `<div class="test-imgs">${imgs.map((im, ii) => `<div class="test-imgthumb"><img src="${im.url}" alt="" /><button class="${prefix}-imgrm" data-q="${qi}" data-ii="${ii}" title="Remove" aria-label="Remove">✕</button></div>`).join("")}</div>`
+    : "";
+  const attach = `<div class="test-attach">
+    <input type="file" class="${prefix}-file" data-q="${qi}" accept="image/*" multiple hidden />
+    <span class="test-attach-lbl">Photo of your work:</span>
+    <button class="btn btn-outline btn-sm ${prefix}-cam" data-q="${qi}" ${full ? "disabled" : ""}>📸 Camera</button>
+    <button class="btn btn-outline btn-sm ${prefix}-upload" data-q="${qi}" ${full ? "disabled" : ""}>🖼 Upload</button>
+    ${imgs.length ? `<span class="test-attach-n">${imgs.length}/${TEST_IMG_MAX}</span>` : ""}
+  </div>`;
+  return field + attach + thumbs;
+}
+function writtenGradedHTML(textVal, imgs, r, model) {
+  const has = typeof textVal === "string" && textVal.trim();
+  const imgHtml = imgs.length ? `<div class="test-imgs">${imgs.map((im) => `<div class="test-imgthumb"><img src="${im.url}" alt="" /></div>`).join("")}</div>` : "";
+  const blankLabel = r.hadImage ? "<em>(answered with a photo)</em>" : "<em>(left blank)</em>";
+  let h = `<div class="test-ans ${r.verdict}"><span class="test-ans-lbl">Your answer</span><div>${has ? escapeHtml(mathify(textVal)) : (imgs.length ? "" : blankLabel)}</div>${imgHtml}</div>`;
+  if (r.feedback) h += `<div class="test-fb"><strong>Feedback:</strong> ${escapeHtml(mathify(r.feedback))}</div>`;
+  if (model) h += `<details class="test-model"><summary>Model answer</summary><div class="prose">${mdToHtml(mathify(model))}</div></details>`;
+  return h;
+}
+
 const TEST_TYPE_LABEL = { mcq: "Multiple choice", truefalse: "True / false", short: "Short answer", long: "Long answer" };
 function testQuestionHTML(q, qi, answers, result) {
   const pts = qPoints(q);
@@ -2953,31 +3091,9 @@ function testQuestionHTML(q, qi, answers, result) {
       return `<button class="${cls}" data-q="${qi}" data-o="${oi}" ${dis}><span class="tick">${tick}</span><span>${escapeHtml(mathify(opt))}</span></button>`;
     }).join("")}</div>`;
   } else if (!r) {
-    const imgs = testImgs(qi);
-    const field = q.type === "long"
-      ? `<textarea class="input test-textarea" data-q="${qi}" placeholder="Write your answer… (or attach a photo of your work)">${escapeHtml(answers[qi] || "")}</textarea>`
-      : `<input class="input test-input" data-q="${qi}" placeholder="Your answer… (or attach a photo)" value="${escapeHtml(answers[qi] || "")}" />`;
-    const thumbs = imgs.length
-      ? `<div class="test-imgs">${imgs.map((im, ii) => `<div class="test-imgthumb"><img src="${im.url}" alt="" /><button class="test-imgrm" data-q="${qi}" data-ii="${ii}" title="Remove" aria-label="Remove">✕</button></div>`).join("")}</div>`
-      : "";
-    const full = imgs.length >= TEST_IMG_MAX;
-    const attach = `<div class="test-attach">
-      <input type="file" class="test-file" data-q="${qi}" accept="image/*" multiple hidden />
-      <span class="test-attach-lbl">Photo of your work:</span>
-      <button class="btn btn-outline btn-sm test-cam" data-q="${qi}" ${full ? "disabled" : ""}>📸 Camera</button>
-      <button class="btn btn-outline btn-sm test-upload" data-q="${qi}" ${full ? "disabled" : ""}>🖼 Upload</button>
-      ${imgs.length ? `<span class="test-attach-n">${imgs.length}/${TEST_IMG_MAX}</span>` : ""}
-    </div>`;
-    body = field + attach + thumbs;
+    body = writtenInputHTML(qi, q.type, answers[qi], testImgs(qi), "test");
   } else {
-    const ua = answers[qi];
-    const has = typeof ua === "string" && ua.trim();
-    const imgs = testImgs(qi);
-    const imgHtml = imgs.length ? `<div class="test-imgs">${imgs.map((im) => `<div class="test-imgthumb"><img src="${im.url}" alt="" /></div>`).join("")}</div>` : "";
-    const blankLabel = r.hadImage ? "<em>(answered with a photo)</em>" : "<em>(left blank)</em>";
-    body = `<div class="test-ans ${r.verdict}"><span class="test-ans-lbl">Your answer</span><div>${has ? escapeHtml(mathify(ua)) : (imgs.length ? "" : blankLabel)}</div>${imgHtml}</div>`;
-    if (r.feedback) body += `<div class="test-fb"><strong>Feedback:</strong> ${escapeHtml(mathify(r.feedback))}</div>`;
-    if (q.model) body += `<details class="test-model"><summary>Model answer</summary><div class="prose">${mdToHtml(mathify(q.model))}</div></details>`;
+    body = writtenGradedHTML(answers[qi], testImgs(qi), r, q.model);
   }
   return `<div class="test-q">${head}${body}</div>`;
 }
@@ -3028,36 +3144,30 @@ async function generateTest() {
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
 
-// Live-camera target for a written answer: captured photos go to that question.
-function testCamTarget(qi) {
+// Per-written-answer photos — shared by Test and the quiz's written questions.
+// `store` is the answer→photos map (state.testImages or state.quizImages).
+function answerCamTarget(store, qi) {
   return {
-    add: async (file) => {
-      const { data, url } = await resizeImage(file);
-      if (!state.testImages[qi]) state.testImages[qi] = [];
-      state.testImages[qi].push({ mime: "image/jpeg", data, url });
-    },
-    count: () => testImgs(qi).length,
+    add: async (file) => { const { data, url } = await resizeImage(file); if (!store[qi]) store[qi] = []; store[qi].push({ mime: "image/jpeg", data, url }); },
+    count: () => (store[qi] || []).length,
     max: TEST_IMG_MAX,
     done: () => renderNotePanel(),
   };
 }
-
-// Attach photo(s) of handwritten work to a written answer (in-session only).
-async function addTestImages(qi, fileList) {
+async function addAnswerImages(store, qi, fileList) {
   const files = [...(fileList || [])].filter((f) => f.type.startsWith("image/"));
   if (!files.length) return;
-  if (!state.testImages[qi]) state.testImages[qi] = [];
-  const room = TEST_IMG_MAX - state.testImages[qi].length;
+  if (!store[qi]) store[qi] = [];
+  const room = TEST_IMG_MAX - store[qi].length;
   if (room <= 0) { toast(`Up to ${TEST_IMG_MAX} photos per answer.`, "error"); return; }
   busy(true, "Adding photo…");
   try {
-    for (const f of files.slice(0, room)) {
-      const { data, url } = await resizeImage(f); // same resize as capture photos
-      state.testImages[qi].push({ mime: "image/jpeg", data, url });
-    }
+    for (const f of files.slice(0, room)) { const { data, url } = await resizeImage(f); store[qi].push({ mime: "image/jpeg", data, url }); }
     renderNotePanel();
   } catch { toast("Couldn't add that image.", "error"); } finally { busy(false); }
 }
+const testCamTarget = (qi) => answerCamTarget(state.testImages, qi);
+const addTestImages = (qi, fileList) => addAnswerImages(state.testImages, qi, fileList);
 
 async function submitTest() {
   const t = state.test;
