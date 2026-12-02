@@ -302,10 +302,25 @@ export const FIELDS = {
 // \t→tab…), which is what turns "\frac" into a garbage glyph. This repairs the
 // string so every LaTeX backslash survives as a literal backslash, while real
 // JSON escapes (\\ \" \/ \uXXXX and bare \n\t\r\b\f) are left untouched.
+// Is this JSON "sloppy" — i.e. did the model under-escape its backslashes (writing
+// LaTeX commands as `\frac` instead of `\\frac`)? In a sloppy doc, a `\\` means a
+// literal LaTeX row break (`\\`), not an escaped backslash — so we must double it.
+function isSloppyLatexJson(s) {
+  try { JSON.parse(s); } catch { return true; } // invalid escape (\sum, \end…) → sloppy
+  // Parses, but a lone backslash before a letter outside the JSON escape set {b f n r t u}
+  // remains after removing escaped-backslash pairs → an under-escaped command.
+  const stripped = s.replace(/\\\\/g, "").replace(/\\u[0-9a-fA-F]{4}/g, "");
+  return /\\(?![bfnrtu])[a-zA-Z]/.test(stripped);
+}
 function repairLatexJson(s) {
+  const sloppy = isSloppyLatexJson(s);
   return s.replace(
     /\\\\|\\"|\\\/|\\u[0-9a-fA-F]{4}|\\[bfnrt](?![a-zA-Z])|\\(.)/gs,
-    (m, p1) => (p1 === undefined ? m : "\\\\" + p1)
+    (m, p1) => {
+      if (p1 !== undefined) return "\\\\" + p1;        // lone LaTeX backslash → double it
+      if (m === "\\\\" && sloppy) return "\\\\\\\\";   // sloppy row break \\ → \\\\ (parses to \\)
+      return m;                                        // structural escape kept as-is
+    }
   );
 }
 
