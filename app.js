@@ -2143,8 +2143,7 @@ function openNoteObject(note) {
   state.noteTab = "notes";
   state.notesEditing = false;
   state.fc = { order: srsOrder(note.id, note.flashcards || []), i: 0, flipped: false };
-  state.quiz = { answers: {}, writtenResult: null };
-  state.quizImages = {}; // quiz written-answer photos, in-session only
+  state.quiz = { answers: {} };
   state.chat = null;
   state.quizChat = [];
   state.feynman = null;
@@ -2705,7 +2704,6 @@ async function generateFlashcards() {
 const QUIZ_FOCUS_PH = "Tell the quiz what to focus on — e.g. “Only chapter 3; test dates and names, not definitions; add questions on the causes of the Revolution.”";
 const qIsWritten = (q) => q && (q.type === "short" || q.type === "long");
 const qIsMcq = (q) => q && !qIsWritten(q) && Array.isArray(q.options);
-const quizImgs = (qi) => (state.quizImages && state.quizImages[qi]) || [];
 
 function quizTabHTML() {
   const quiz = state.current.quiz || [];
@@ -2714,24 +2712,16 @@ function quizTabHTML() {
       + genCTA("❓", "No quiz yet", "Generate a practice quiz from your notes.", "gen-quiz", "Generate quiz");
   }
   const answered = state.quiz.answers;
-  const wres = state.quiz.writtenResult; // written grading result | null
-  const hasWritten = quiz.some(qIsWritten);
+  // MCQ-only. (Written questions live in the Test tool; render only MCQs here,
+  // keeping original indices so any legacy stored quiz still works.)
   const mcqIdx = quiz.map((q, i) => (qIsMcq(q) ? i : -1)).filter((i) => i >= 0);
-  const mcqTotal = mcqIdx.length;
-  const mcqAllAnswered = mcqIdx.every((i) => answered[i] !== undefined);
-  const mcqScore = quiz.reduce((s, q, i) => s + (qIsMcq(q) && answered[i] === q.answer ? 1 : 0), 0);
+  const done = mcqIdx.length > 0 && mcqIdx.every((i) => answered[i] !== undefined);
+  const score = mcqIdx.reduce((s, i) => s + (answered[i] === quiz[i].answer ? 1 : 0), 0);
 
   const cards = quiz.map((q, qi) => {
-    if (qIsWritten(q)) {
-      const r = wres && wres.perQuestion ? wres.perQuestion[qi] : null;
-      const pts = qPoints(q);
-      const badge = r ? `<span class="test-mark ${r.verdict}">${r.awarded}/${pts}</span>` : `<span class="test-pts">${pts} mark${pts === 1 ? "" : "s"}</span>`;
-      const head = `<div class="test-q-head"><span class="test-type">Written</span>${badge}</div><div class="q">${qi + 1}. ${escapeHtml(mathify(q.question))}</div>`;
-      const bodyH = r ? writtenGradedHTML(answered[qi], quizImgs(qi), r, q.model) : writtenInputHTML(qi, q.type, answered[qi], quizImgs(qi), "qw");
-      return `<div class="q-card">${head}${bodyH}</div>`;
-    }
+    if (!qIsMcq(q)) return "";
     const sel = answered[qi];
-    const opts = (q.options || []).map((opt, oi) => {
+    const opts = q.options.map((opt, oi) => {
       let cls = "q-opt", tick = String.fromCharCode(65 + oi);
       if (sel !== undefined) {
         if (oi === q.answer) { cls += " correct"; tick = "✓"; }
@@ -2748,25 +2738,14 @@ function quizTabHTML() {
     return `<div class="q-card"><div class="q">${qi + 1}. ${escapeHtml(mathify(q.question))}</div><div class="q-opts">${opts}</div>${explain}</div>`;
   }).join("");
 
-  let scoreCard = "", action = "";
-  if (hasWritten) {
-    if (wres) {
-      let wMarks = 0, wMax = 0;
-      quiz.forEach((q, i) => { if (qIsWritten(q)) { wMax += qPoints(q); const r = wres.perQuestion[i]; if (r) wMarks += r.awarded; } });
-      scoreCard = `<div class="quiz-score"><div class="num">${mcqScore}/${mcqTotal}</div>
-        <p style="color:var(--text-2);margin:6px 0 12px">Multiple-choice: <strong>${mcqScore}/${mcqTotal}</strong> correct · Written: <strong>${wMarks}/${wMax}</strong> marks${wres.overall ? `<br>${escapeHtml(mathify(wres.overall))}` : ""}</p>
-        <button class="btn btn-primary btn-sm" id="quiz-retake">↻ Retake</button></div>`;
-    } else {
-      action = `<div class="test-submit"><button class="btn btn-primary" id="quiz-submit">✓ Submit written answers for marking</button></div>`;
-    }
-  } else if (mcqAllAnswered) {
-    scoreCard = `<div class="quiz-score"><div class="num">${mcqScore}/${mcqTotal}</div>
-      <p style="color:var(--text-2);margin:6px 0 14px">${mcqScore === mcqTotal ? "Perfect! 🎉" : mcqScore >= mcqTotal * 0.7 ? "Nicely done." : "Keep studying — review the explanations above."}</p>
-      <button class="btn btn-primary btn-sm" id="quiz-retake">↻ Retake</button></div>`;
-  }
+  const scoreCard = done
+    ? `<div class="quiz-score"><div class="num">${score}/${mcqIdx.length}</div>
+        <p style="color:var(--text-2);margin:6px 0 14px">${score === mcqIdx.length ? "Perfect! 🎉" : score >= mcqIdx.length * 0.7 ? "Nicely done." : "Keep studying — review the explanations above."}</p>
+        <button class="btn btn-primary btn-sm" id="quiz-retake">↻ Retake</button></div>`
+    : "";
 
-  return toolsBar("quiz") + focusBoxHTML("quiz", QUIZ_FOCUS_PH) + `<div class="panel quiz">${quizHistLine(state.current.id)}${cards}${scoreCard}${action}
-    <div style="text-align:center;margin-top:10px"><button class="btn btn-outline btn-sm" id="regen-quiz">↻ New quiz</button></div></div>`
+  return toolsBar("quiz") + focusBoxHTML("quiz", QUIZ_FOCUS_PH) + `<div class="panel quiz">${quizHistLine(state.current.id)}${cards}${scoreCard}
+    <div style="text-align:center"><button class="btn btn-outline btn-sm" id="regen-quiz">↻ New quiz</button></div></div>`
     + quizChatHTML();
 }
 
@@ -2808,31 +2787,20 @@ function wireQuiz() {
     if (state.quiz.answers[qi] !== undefined) return;
     state.quiz.answers[qi] = +b.dataset.o;
     const quiz = state.current.quiz || [];
-    const hasWritten = quiz.some(qIsWritten);
     const mcqIdx = quiz.map((q, i) => (qIsMcq(q) ? i : -1)).filter((i) => i >= 0);
-    // MCQ-only quizzes auto-score when every MCQ is answered; mixed quizzes
-    // score on "Submit for marking" (which also grades the written answers).
-    const done = !hasWritten && mcqIdx.every((i) => state.quiz.answers[i] !== undefined);
+    const done = mcqIdx.length > 0 && mcqIdx.every((i) => state.quiz.answers[i] !== undefined);
     if (done) {
-      const score = quiz.reduce((s, q, i) => s + (qIsMcq(q) && state.quiz.answers[i] === q.answer ? 1 : 0), 0);
+      const score = mcqIdx.reduce((s, i) => s + (state.quiz.answers[i] === quiz[i].answer ? 1 : 0), 0);
       pushQuizHist(state.current.id, score, mcqIdx.length); // record before re-render so it shows
       renderNotePanel();
-      if (mcqIdx.length && score / mcqIdx.length >= 0.7) confetti();
+      if (score / mcqIdx.length >= 0.7) confetti();
       award(4 + score * 2);
-      if (mcqIdx.length && score === mcqIdx.length) celebrate("quiz-ace");
+      if (score === mcqIdx.length) celebrate("quiz-ace");
     } else {
       renderNotePanel();
     }
   }));
-  // Written-answer controls (mixed quizzes): text, camera, upload, remove, submit.
-  $$(".qw-input, .qw-textarea").forEach((el) => { el.oninput = () => { state.quiz.answers[+el.dataset.q] = el.value; }; });
-  $$(".qw-cam").forEach((b) => (b.onclick = () => openCamera(answerCamTarget(state.quizImages, +b.dataset.q))));
-  $$(".qw-upload").forEach((b) => (b.onclick = () => { const fi = b.parentElement.querySelector(".qw-file"); if (fi) fi.click(); }));
-  $$(".qw-file").forEach((fi) => (fi.onchange = () => { addAnswerImages(state.quizImages, +fi.dataset.q, fi.files); fi.value = ""; }));
-  $$(".qw-imgrm").forEach((b) => (b.onclick = () => { const qi = +b.dataset.q, ii = +b.dataset.ii; if (state.quizImages[qi]) { state.quizImages[qi].splice(ii, 1); renderNotePanel(); } }));
-  const qsub = $("#quiz-submit"); if (qsub) qsub.onclick = submitQuizWritten;
-
-  const rt = $("#quiz-retake"); if (rt) rt.onclick = () => { state.quiz = { answers: {}, writtenResult: null }; state.quizImages = {}; renderNotePanel(); };
+  const rt = $("#quiz-retake"); if (rt) rt.onclick = () => { state.quiz = { answers: {} }; renderNotePanel(); };
   const rq = $("#regen-quiz"); if (rq) rq.onclick = () => generateQuiz();
 
   const qcf = $("#quizchat-form");
@@ -2892,71 +2860,19 @@ async function onQuizChatSubmit(e) {
     toast(err.message, "error");
   } finally { quizChatBusy = false; }
 }
-// Accept both multiple-choice and written questions; drop malformed ones.
-function normalizeQuiz(arr) {
-  const out = [];
-  for (const q of (arr || [])) {
-    if (!q || typeof q.question !== "string" || !q.question.trim()) continue;
-    const written = (q.type === "short" || q.type === "long") || (!Array.isArray(q.options) && typeof q.model === "string");
-    if (written) {
-      out.push({ type: q.type === "long" ? "long" : "short", question: q.question, model: typeof q.model === "string" ? q.model : "", points: qPoints({ type: q.type, points: q.points }) });
-    } else {
-      if (!Array.isArray(q.options) || q.options.length < 2) continue;
-      let a = Number.isInteger(q.answer) ? q.answer : 0;
-      if (a < 0 || a >= q.options.length) a = 0;
-      out.push({ type: "mcq", question: q.question, options: q.options.map(String), answer: a, explanation: typeof q.explanation === "string" ? q.explanation : "" });
-    }
-  }
-  return out;
-}
-
 async function generateQuiz() {
   const n = state.current;
   busy(true, "Writing quiz questions…");
   try {
     const result = await aiGenerate("quiz", { source: n.notes_md || n.transcript, difficulty: getDifficulty(), count: getCount("quiz", 8), context: getFocus(n.id, "quiz"), field: getField(n.id) });
-    const quiz = normalizeQuiz(Array.isArray(result) ? result : []);
+    const quiz = (Array.isArray(result) ? result : []).filter(
+      (q) => q && q.question && Array.isArray(q.options) && q.options.length >= 2
+        && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.options.length);
     if (!quiz.length) throw new Error("No questions were generated. Try again.");
     await patchNote({ quiz });
-    state.quiz = { answers: {}, writtenResult: null };
-    state.quizImages = {};
+    state.quiz = { answers: {} };
     renderNotePanel();
     award(6); markTool("quiz");
-  } catch (err) { toast(err.message, "error"); } finally { busy(false); }
-}
-
-// Grade the quiz's written answers (MCQs are marked inline as they're answered).
-async function submitQuizWritten() {
-  const quiz = state.current.quiz || [];
-  const answers = state.quiz.answers || {};
-  const written = [];
-  quiz.forEach((q, i) => { if (qIsWritten(q)) written.push({ i, question: q.question, model: q.model || "", points: qPoints(q), answer: typeof answers[i] === "string" ? answers[i] : "", images: quizImgs(i) }); });
-  if (!written.length) return;
-  const blank = written.filter((w) => !String(w.answer).trim() && !w.images.length).length;
-  if (blank && !window.confirm(`${blank} written answer${blank === 1 ? " is" : "s are"} blank. Submit for marking anyway?`)) return;
-  busy(true, "Marking your written answers…");
-  try {
-    const graded = await aiGenerate("testgrade", { items: written, source: state.current.notes_md || state.current.transcript });
-    const gitems = (graded && Array.isArray(graded.items)) ? graded.items : [];
-    const overall = (graded && typeof graded.overall === "string") ? graded.overall : "";
-    const byIdx = new Map(gitems.map((it) => [Number(it.i), it]));
-    const perQuestion = {};
-    for (const w of written) {
-      const gg = byIdx.get(w.i) || {};
-      const awarded = Math.max(0, Math.min(w.points, parseInt(gg.awarded, 10) || 0));
-      const verdict = ["correct", "partial", "incorrect"].includes(gg.verdict) ? gg.verdict : (awarded >= w.points ? "correct" : awarded > 0 ? "partial" : "incorrect");
-      perQuestion[w.i] = { awarded, max: w.points, verdict, feedback: typeof gg.feedback === "string" ? gg.feedback : "", hadImage: (w.images && w.images.length) > 0 };
-    }
-    state.quiz.writtenResult = { perQuestion, overall };
-    renderNotePanel();
-    const mcqTotal = quiz.filter(qIsMcq).length;
-    const mcqScore = quiz.reduce((s, q, i) => s + (qIsMcq(q) && answers[i] === q.answer ? 1 : 0), 0);
-    const wMax = written.reduce((s, w) => s + w.points, 0);
-    const wMarks = written.reduce((s, w) => s + (perQuestion[w.i] ? perQuestion[w.i].awarded : 0), 0);
-    const pct = (mcqTotal + wMax) ? (mcqScore + wMarks) / (mcqTotal + wMax) : 0;
-    if (pct >= 0.7) confetti();
-    award(6 + Math.round(pct * 10)); markTool("quiz");
-    $(".quiz-score")?.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
 }
 
@@ -3145,7 +3061,7 @@ async function generateTest() {
 }
 
 // Per-written-answer photos — shared by Test and the quiz's written questions.
-// `store` is the answer→photos map (state.testImages or state.quizImages).
+// `store` is the answer→photos map (currently state.testImages).
 function answerCamTarget(store, qi) {
   return {
     add: async (file) => { const { data, url } = await resizeImage(file); if (!store[qi]) store[qi] = []; store[qi].push({ mime: "image/jpeg", data, url }); },

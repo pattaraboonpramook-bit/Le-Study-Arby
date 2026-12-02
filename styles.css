@@ -673,8 +673,8 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .test-mark.correct { color: var(--good); background: var(--good-weak); }
 .test-mark.partial { color: var(--accent-2); background: color-mix(in srgb, var(--accent-2) 16%, transparent); }
 .test-mark.incorrect { color: var(--bad); background: var(--bad-weak); }
-.test-textarea, .qw-textarea { min-height: 120px; resize: vertical; }
-.test-input, .test-textarea, .qw-input, .qw-textarea { margin-top: 2px; }
+.test-textarea { min-height: 120px; resize: vertical; }
+.test-input, .test-textarea { margin-top: 2px; }
 .test-ans { border-left: 3px solid var(--border); background: var(--surface-2); border-radius: 0 10px 10px 0; padding: 10px 14px; }
 .test-ans.correct { border-left-color: var(--good); }
 .test-ans.partial { border-left-color: var(--accent-2); }
