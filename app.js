@@ -1563,7 +1563,7 @@ function wireCapture() {
   const imgInput = $("#img-input");
   if (imgInput) imgInput.onchange = () => { addImages(imgInput.files); imgInput.value = ""; };
   const camBtn = $("#cam-btn");
-  if (camBtn) camBtn.onclick = openCamera;
+  if (camBtn) camBtn.onclick = () => openCamera();
   $$(".imgrm").forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); state.images.splice(+b.dataset.i, 1); renderView(); }));
 
   const fileInput = $("#file-input");
@@ -1627,17 +1627,30 @@ async function addImages(fileList) {
   } catch { toast("Couldn't read one of those images.", "error"); } finally { busy(false); }
 }
 
-// ── In-app camera (Photo capture) ─────────────────────────────────────────────
-// A live camera right in the app: snap textbook pages / the board and they drop
-// straight into the photo pipeline (resize → state.images → the note maker).
-// Falls back to the device's own camera app where live capture isn't available
-// (older browsers, or if the user blocks camera access).
+// ── In-app camera (reusable) ──────────────────────────────────────────────────
+// A live camera right in the app. It's target-driven: openCamera(target) decides
+// where captured photos go (the capture flow's photo list, or a test answer),
+// how many are allowed, and what to re-render on close. Falls back to the
+// device's own camera app where live capture isn't available or is blocked.
 let camStream = null;
 let camFacing = "environment"; // rear camera by default — best for pages & boards
+let camTarget = null;          // { add(file)->Promise, count()->n, max, done() }
 
-async function openCamera() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { osCameraFallback(); return; }
-  if (state.images.length >= 10) { toast("That's the max of 10 photos.", "error"); return; }
+// Default target: the New-note photo capture list (resize → state.images → notes).
+function captureCamTarget() {
+  return {
+    add: async (file) => { const { data, url } = await resizeImage(file); state.images.push({ name: file.name, mime: "image/jpeg", data, url }); },
+    count: () => state.images.length,
+    max: 10,
+    done: () => renderView(),
+  };
+}
+
+async function openCamera(target) {
+  const t = target && target.add ? target : captureCamTarget();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { osCameraFallback(t); return; }
+  if (t.count() >= t.max) { toast(`That's the max of ${t.max} photos.`, "error"); return; }
+  camTarget = t;
   const ov = document.createElement("div");
   ov.className = "cam-overlay"; ov.id = "cam-overlay";
   ov.innerHTML = `<div class="cam-stage">
@@ -1665,11 +1678,12 @@ async function startCamStream() {
   try {
     camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: camFacing } }, audio: false });
   } catch (err) {
+    const t = camTarget;
     closeCamera();
     // Permission denied, no camera, or blocked — hand off to the OS camera instead.
     if (err && (err.name === "NotAllowedError" || err.name === "SecurityError"))
       toast("Camera blocked — opening your device camera instead.", "error");
-    osCameraFallback();
+    osCameraFallback(t);
     return;
   }
   const v = $("#cam-video");
@@ -1684,7 +1698,8 @@ function stopCamStream() {
 function closeCamera() {
   stopCamStream();
   const ov = $("#cam-overlay"); if (ov) ov.remove();
-  renderView(); // show any photos that were captured
+  const t = camTarget; camTarget = null;
+  if (t) t.done(); // re-render the relevant view to show captured photos
 }
 
 async function flipCamera() {
@@ -1694,13 +1709,13 @@ async function flipCamera() {
 
 function updateCamCount() {
   const c = $("#cam-count");
-  if (c) c.textContent = state.images.length ? `${state.images.length} / 10 added` : "";
+  if (c && camTarget) c.textContent = camTarget.count() ? `${camTarget.count()} / ${camTarget.max} added` : "";
 }
 
 async function snapPhoto() {
   const v = $("#cam-video");
-  if (!v || !v.videoWidth) return;
-  if (state.images.length >= 10) { toast("That's the max of 10 photos.", "error"); return; }
+  if (!v || !v.videoWidth || !camTarget) return;
+  if (camTarget.count() >= camTarget.max) { toast(`That's the max of ${camTarget.max} photos.`, "error"); return; }
   const canvas = document.createElement("canvas");
   canvas.width = v.videoWidth; canvas.height = v.videoHeight;
   canvas.getContext("2d").drawImage(v, 0, 0);
@@ -1708,10 +1723,9 @@ async function snapPhoto() {
   if (!blob) { toast("Couldn't capture the photo.", "error"); return; }
   const file = new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" });
   try {
-    const { data, url } = await resizeImage(file); // same pipeline as uploaded photos
-    state.images.push({ name: file.name, mime: "image/jpeg", data, url });
+    await camTarget.add(file); // same resize pipeline as uploaded photos
     flashShutter(); updateCamCount();
-    if (state.images.length >= 10) { toast("That's the max of 10 photos.", "success"); closeCamera(); }
+    if (camTarget.count() >= camTarget.max) { toast(`That's the max of ${camTarget.max} photos.`, "success"); closeCamera(); }
   } catch { toast("Couldn't process the photo.", "error"); }
 }
 
@@ -1723,11 +1737,20 @@ function flashShutter() {
 }
 
 // No live camera (or it was blocked): use a one-shot file input wired to the
-// device's native camera via capture="environment".
-function osCameraFallback() {
+// device's native camera, routed to the same target.
+function osCameraFallback(target) {
+  const t = target && target.add ? target : captureCamTarget();
   const inp = document.createElement("input");
   inp.type = "file"; inp.accept = "image/*"; inp.setAttribute("capture", "environment");
-  inp.onchange = () => { if (inp.files && inp.files.length) addImages(inp.files); };
+  inp.onchange = async () => {
+    const files = [...(inp.files || [])].filter((f) => f.type.startsWith("image/"));
+    if (!files.length) return;
+    busy(true, "Adding photo…");
+    try {
+      for (const f of files) { if (t.count() >= t.max) break; await t.add(f); }
+      t.done();
+    } catch { toast("Couldn't add that image.", "error"); } finally { busy(false); }
+  };
   inp.click();
 }
 
@@ -2937,10 +2960,13 @@ function testQuestionHTML(q, qi, answers, result) {
     const thumbs = imgs.length
       ? `<div class="test-imgs">${imgs.map((im, ii) => `<div class="test-imgthumb"><img src="${im.url}" alt="" /><button class="test-imgrm" data-q="${qi}" data-ii="${ii}" title="Remove" aria-label="Remove">✕</button></div>`).join("")}</div>`
       : "";
+    const full = imgs.length >= TEST_IMG_MAX;
     const attach = `<div class="test-attach">
       <input type="file" class="test-file" data-q="${qi}" accept="image/*" multiple hidden />
-      <button class="btn btn-outline btn-sm test-add-photo" data-q="${qi}" ${imgs.length >= TEST_IMG_MAX ? "disabled" : ""}>📷 Add a photo of your work</button>
-      ${imgs.length ? `<span class="test-attach-n">${imgs.length}/${TEST_IMG_MAX} attached</span>` : ""}
+      <span class="test-attach-lbl">Photo of your work:</span>
+      <button class="btn btn-outline btn-sm test-cam" data-q="${qi}" ${full ? "disabled" : ""}>📸 Camera</button>
+      <button class="btn btn-outline btn-sm test-upload" data-q="${qi}" ${full ? "disabled" : ""}>🖼 Upload</button>
+      ${imgs.length ? `<span class="test-attach-n">${imgs.length}/${TEST_IMG_MAX}</span>` : ""}
     </div>`;
     body = field + attach + thumbs;
   } else {
@@ -2974,7 +3000,8 @@ function wireTest() {
       el.oninput = () => { state.test.answers[+el.dataset.q] = el.value; };
       el.onblur = () => { setTestLS(state.current.id, state.test); };
     });
-    $$(".test-add-photo").forEach((b) => (b.onclick = () => { const fi = b.parentElement.querySelector(".test-file"); if (fi) fi.click(); }));
+    $$(".test-cam").forEach((b) => (b.onclick = () => openCamera(testCamTarget(+b.dataset.q))));
+    $$(".test-upload").forEach((b) => (b.onclick = () => { const fi = b.parentElement.querySelector(".test-file"); if (fi) fi.click(); }));
     $$(".test-file").forEach((fi) => (fi.onchange = () => { addTestImages(+fi.dataset.q, fi.files); fi.value = ""; }));
     $$(".test-imgrm").forEach((b) => (b.onclick = () => {
       const qi = +b.dataset.q, ii = +b.dataset.ii;
@@ -2999,6 +3026,20 @@ async function generateTest() {
     renderNotePanel();
     award(6); markTool("test");
   } catch (err) { toast(err.message, "error"); } finally { busy(false); }
+}
+
+// Live-camera target for a written answer: captured photos go to that question.
+function testCamTarget(qi) {
+  return {
+    add: async (file) => {
+      const { data, url } = await resizeImage(file);
+      if (!state.testImages[qi]) state.testImages[qi] = [];
+      state.testImages[qi].push({ mime: "image/jpeg", data, url });
+    },
+    count: () => testImgs(qi).length,
+    max: TEST_IMG_MAX,
+    done: () => renderNotePanel(),
+  };
 }
 
 // Attach photo(s) of handwritten work to a written answer (in-session only).

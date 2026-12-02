@@ -697,7 +697,8 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .test-submit { position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); }
 .test-submit .btn { width: 100%; }
 .test-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
-.test-attach { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.test-attach { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.test-attach-lbl { font-size: .8rem; font-weight: 600; color: var(--text-2); }
 .test-attach-n { font-size: .78rem; color: var(--muted); font-weight: 600; }
 .test-imgs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .test-imgthumb { position: relative; width: 84px; height: 84px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); box-shadow: var(--shadow); }
