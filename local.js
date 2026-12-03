@@ -21,6 +21,11 @@ export async function resetPassword() { throw new Error("Password reset isn't av
 export async function updatePassword() { throw new Error("Password reset isn't available in local mode."); }
 // Sharing needs the cloud backend (no server to serve a public link from).
 export async function getSharedNote() { throw new Error("Sharing needs the cloud backend."); }
+// The class library needs the cloud backend (a shared, server-side table).
+export async function listSharedDecks() { return []; }
+export async function getSharedDeck() { throw new Error("The class library needs the cloud backend."); }
+export async function shareDeck() { throw new Error("The class library needs the cloud backend."); }
+export async function unshareDeck() { throw new Error("The class library needs the cloud backend."); }
 
 // ── Profiles (local mode is single-user: always an approved member) ──────────
 export async function getProfile() { return { id: LOCAL_USER.id, email: LOCAL_USER.email, role: "member" }; }

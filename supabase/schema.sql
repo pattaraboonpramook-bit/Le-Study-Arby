@@ -166,6 +166,45 @@ $fn$;
 revoke all on function public.get_shared_note(uuid) from public;
 grant execute on function public.get_shared_note(uuid) to anon, authenticated;
 
+-- ── CLASS DECK LIBRARY (shared flashcard decks the class can import) ──────────
+-- Approved members share a flashcard deck to a class-wide library and import
+-- copies of each other's decks. Designed to extend to whole notes later (kind,
+-- notes_md, quiz columns are already here). Every approved member can READ all
+-- rows (the library); you INSERT/DELETE only your own; admins can delete any
+-- (moderation). Importing is a normal note insert on the member's own side.
+create table if not exists public.shared_decks (
+  id          uuid primary key default gen_random_uuid(),
+  owner       uuid not null references auth.users(id) on delete cascade,
+  owner_email text,
+  kind        text not null default 'deck' check (kind in ('deck', 'note')),
+  title       text not null default 'Untitled',
+  subject     text,
+  cards       jsonb not null default '[]'::jsonb,
+  card_count  int generated always as (jsonb_array_length(cards)) stored,
+  notes_md    text,            -- reserved for future whole-note shares
+  quiz        jsonb,           -- reserved for future whole-note shares
+  source_note uuid,
+  created_at  timestamptz not null default now()
+);
+create index if not exists shared_decks_created_idx on public.shared_decks (created_at desc);
+-- Idempotent columns for installs created before these existed:
+alter table public.shared_decks add column if not exists kind text not null default 'deck' check (kind in ('deck','note'));
+alter table public.shared_decks add column if not exists card_count int generated always as (jsonb_array_length(cards)) stored;
+alter table public.shared_decks add column if not exists notes_md text;
+alter table public.shared_decks add column if not exists quiz jsonb;
+
+alter table public.shared_decks enable row level security;
+
+drop policy if exists "shared_decks_select" on public.shared_decks;
+create policy "shared_decks_select" on public.shared_decks
+  for select using (public.is_approved());
+drop policy if exists "shared_decks_insert" on public.shared_decks;
+create policy "shared_decks_insert" on public.shared_decks
+  for insert with check (auth.uid() = owner and public.is_approved());
+drop policy if exists "shared_decks_delete" on public.shared_decks;
+create policy "shared_decks_delete" on public.shared_decks
+  for delete using ((auth.uid() = owner or public.is_admin()) and public.is_approved());
+
 -- ═════════════════════════════════════════════════════════════════════════════
 -- ⚑ MAKE YOURSELF ADMIN (do this once):
 --   1. Sign up in the app with YOUR email first.

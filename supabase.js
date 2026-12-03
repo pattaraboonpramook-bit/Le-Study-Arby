@@ -158,3 +158,33 @@ export async function getSharedNote(token) {
   if (error) throw error;
   return (Array.isArray(data) && data[0]) || null;
 }
+
+// ── Class deck library ───────────────────────────────────────────────────────
+// Lightweight list (no card bodies) of every deck shared to the class.
+export async function listSharedDecks() {
+  const { data, error } = await supabase
+    .from("shared_decks")
+    .select("id, owner, owner_email, kind, title, subject, card_count, created_at")
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return data;
+}
+// Full deck (with card bodies) — used when importing.
+export async function getSharedDeck(id) {
+  const { data, error } = await supabase.from("shared_decks").select("*").eq("id", id).single();
+  if (error) throw error;
+  return data;
+}
+export async function shareDeck({ title, subject, cards, source_note }) {
+  const user = await getUser();
+  const row = { owner: user.id, owner_email: user.email, kind: "deck",
+    title: title || "Untitled", subject: subject || null, cards: cards || [], source_note: source_note || null };
+  const { data, error } = await supabase.from("shared_decks").insert(row).select("id").single();
+  if (error) throw error;
+  return data;
+}
+export async function unshareDeck(id) {
+  const { error } = await supabase.from("shared_decks").delete().eq("id", id);
+  if (error) throw error;
+}

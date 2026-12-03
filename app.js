@@ -6,6 +6,7 @@ import {
   getProfile, listUsers, setUserRole,
   listNotes, getNote, createNote, updateNote, deleteNote,
   listChat, addChat, getSharedNote,
+  listSharedDecks, getSharedDeck, shareDeck, unshareDeck,
 } from "./store.js";
 import { generate, hasGeminiKey, getGeminiKey, setGeminiKey, getLang, setLang, onAiStatus, FIELDS } from "./ai.js";
 import { GOOGLE_CLIENT_ID, GOOGLE_API_KEY } from "./drive-config.js";
@@ -778,6 +779,7 @@ function renderView() {
   else if (state.view === "ask") { main.innerHTML = askHTML(); wireAsk(); }
   else if (state.view === "exam") { main.innerHTML = examViewHTML(); wireExamView(); }
   else if (state.view === "today") { main.innerHTML = todayViewHTML(); wireTodayView(); }
+  else if (state.view === "class") { main.innerHTML = classViewHTML(); wireClassView(); }
   else if (state.view === "admin") { main.innerHTML = adminHTML(); wireAdmin(); }
   typesetMath(main);
 }
@@ -1125,10 +1127,11 @@ function openLibMenu(btn) {
   menu.className = "menu lib-menu";
   menu.id = "lib-menu";
   menu.setAttribute("role", "menu");
-  menu.innerHTML = `<button id="lm-ask">✦ Ask across notes</button><button id="lm-exam">📝 Exam mode</button><button id="lm-anki">⬇ Export all to Anki</button>`;
+  menu.innerHTML = `<button id="lm-ask">✦ Ask across notes</button><button id="lm-exam">📝 Exam mode</button>${backend === "cloud" ? `<button id="lm-class">🏫 Class library</button>` : ""}<button id="lm-anki">⬇ Export all to Anki</button>`;
   btn.parentElement.appendChild(menu);
   const ask = $("#lm-ask"); if (ask) ask.onclick = () => { menu.remove(); goAsk(); };
   const exam = $("#lm-exam"); if (exam) exam.onclick = () => { menu.remove(); goExam(); };
+  const cls = $("#lm-class"); if (cls) cls.onclick = () => { menu.remove(); goClassLibrary(); };
   const anki = $("#lm-anki"); if (anki) anki.onclick = () => { menu.remove(); exportAnkiAll(); };
   setTimeout(() => document.addEventListener("click", function close(e) {
     if (menu.contains(e.target) || e.target === btn) return;
@@ -1177,6 +1180,87 @@ async function combineSelected() {
 let examTimer = null;
 function goExam() { stopExamTimer(); state.view = "exam"; state.exam = null; render(); }
 function stopExamTimer() { if (examTimer) { clearInterval(examTimer); examTimer = null; } }
+
+// ── Class deck library ───────────────────────────────────────────────────────
+async function goClassLibrary() {
+  if (backend !== "cloud") { toast("The class library needs the cloud backend.", "error"); return; }
+  state.view = "class";
+  state.classDecks = null; // loading
+  render();
+  try {
+    state.classDecks = await listSharedDecks();
+    renderView();
+  } catch (err) { toast(err.message, "error"); state.classDecks = []; renderView(); }
+}
+function classViewHTML() {
+  const me = state.user && state.user.id;
+  const n = state.classDecks;
+  const head = `<div class="page-head">
+    <div><h1>Class <span class="accent">library</span></h1>
+      <p>${n === null ? "Loading…" : `${n.length} shared deck${n.length === 1 ? "" : "s"}`}</p></div>
+    <button class="btn btn-ghost" id="class-back">← Library</button>
+  </div>`;
+  if (n === null) return head + `<div class="empty"><div class="spinner" style="margin:0 auto"></div></div>`;
+  if (!n.length) return head + `<div class="empty"><div class="big">🏫</div><h3>No shared decks yet</h3>
+    <p>Be the first — open a note's <strong>Flashcards</strong> tab and tap <strong>🏫 Share to class</strong>.</p></div>`;
+  const cards = n.map((d) => {
+    const mine = d.owner === me;
+    const who = mine ? "you" : (d.owner_email ? d.owner_email.split("@")[0] : "a classmate");
+    return `<div class="cl-card">
+      <div class="cl-main">
+        <div class="cl-title">${escapeHtml(d.title)}</div>
+        <div class="cl-meta">🎴 ${d.card_count || 0} cards · by ${escapeHtml(who)}${d.subject ? ` · 🏷 ${escapeHtml(d.subject)}` : ""}</div>
+      </div>
+      <div class="cl-actions">
+        <button class="btn btn-primary btn-sm cl-import" data-id="${d.id}">⬇ Import</button>
+        ${mine ? `<button class="btn btn-icon btn-ghost btn-danger cl-remove" data-id="${d.id}" title="Remove from library" aria-label="Remove">🗑</button>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+  return head + `<div class="cl-list">${cards}</div>`;
+}
+function wireClassView() {
+  const back = $("#class-back"); if (back) back.onclick = goLibrary;
+  $$(".cl-import").forEach((b) => (b.onclick = () => importSharedDeck(b.dataset.id)));
+  $$(".cl-remove").forEach((b) => (b.onclick = () => removeSharedDeck(b.dataset.id)));
+}
+async function importSharedDeck(id) {
+  busy(true, "Importing deck…");
+  try {
+    const d = await getSharedDeck(id);
+    const cards = (d.cards || []).filter((c) => c && c.front && c.back);
+    if (!cards.length) throw new Error("That deck has no cards.");
+    const note = await createNote({ title: d.title || "Imported deck", source_type: "paste", transcript: "", notes_md: "", flashcards: cards, quiz: [] });
+    if (d.subject) setSubject(note.id, d.subject);
+    setFcCount(note.id, cards.length);
+    toast("Imported ✓ — added to your notes", "success");
+    award(3);
+    openNoteObject(note);
+    state.noteTab = "flashcards"; renderView(); // land on the deck
+  } catch (err) { toast(err.message, "error"); } finally { busy(false); }
+}
+async function removeSharedDeck(id) {
+  if (!window.confirm("Remove this deck from the class library? (Your own note is unaffected.)")) return;
+  busy(true, "Removing…");
+  try {
+    await unshareDeck(id);
+    state.classDecks = (state.classDecks || []).filter((d) => d.id !== id);
+    renderView();
+    toast("Removed from the class library", "success");
+  } catch (err) { toast(err.message, "error"); } finally { busy(false); }
+}
+async function shareDeckToClass() {
+  const nt = state.current;
+  const cards = (nt.flashcards || []).filter((c) => c && c.front && c.back);
+  if (!cards.length) { toast("Generate a flashcard deck first.", "error"); return; }
+  if (!window.confirm(`Share "${nt.title}" (${cards.length} cards) to the class library? Classmates will be able to import a copy.`)) return;
+  busy(true, "Sharing to class…");
+  try {
+    await shareDeck({ title: nt.title, subject: getSubject(nt.id), cards, source_note: nt.id });
+    toast("Shared to the class library 🏫", "success");
+    award(5);
+  } catch (err) { toast(err.message, "error"); } finally { busy(false); }
+}
 
 function examViewHTML() {
   if (!state.exam) return examSetupHTML();
@@ -2674,6 +2758,7 @@ function flashTabHTML() {
     <div style="text-align:center;margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
       <button class="btn btn-outline btn-sm" id="regen-fc">↻ Regenerate deck</button>
       <button class="btn btn-outline btn-sm" id="export-anki">⬇ Anki</button>
+      ${backend === "cloud" ? `<button class="btn btn-outline btn-sm" id="share-class">🏫 Share to class</button>` : ""}
       <button class="btn btn-ghost btn-sm" id="reset-fc">Reset progress</button>
     </div>
   </div>`;
@@ -2697,6 +2782,7 @@ function wireFlash() {
   };
   $("#regen-fc").onclick = () => generateFlashcards();
   const ea = $("#export-anki"); if (ea) ea.onclick = exportAnki;
+  const sc = $("#share-class"); if (sc) sc.onclick = shareDeckToClass;
   const rp = $("#reset-fc"); if (rp) rp.onclick = () => {
     if (!window.confirm("Reset your mastery and review schedule for this deck?")) return;
     resetCardMemory(state.current.id);
