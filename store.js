@@ -11,6 +11,7 @@ const impl = isConfigured ? cloud : local;
 
 export const getUser = impl.getUser;
 export const onAuthChange = impl.onAuthChange;
+export const getAccessToken = impl.getAccessToken;
 export const signIn = impl.signIn;
 export const signUp = impl.signUp;
 export const signOut = impl.signOut;

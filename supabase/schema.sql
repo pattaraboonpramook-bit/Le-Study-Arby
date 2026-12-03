@@ -205,6 +205,43 @@ drop policy if exists "shared_decks_delete" on public.shared_decks;
 create policy "shared_decks_delete" on public.shared_decks
   for delete using ((auth.uid() = owner or public.is_admin()) and public.is_approved());
 
+-- ── SHARED-AI DAILY USAGE (powers the /api/gemini proxy's per-user cap) ───────
+-- One row per user per day; the proxy increments it and rejects once the cap is
+-- hit. Only the server (service_role) touches this — RLS is on with NO policies,
+-- so no client can read or write it.
+create table if not exists public.ai_usage (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  day     date not null default current_date,
+  count   int  not null default 0,
+  primary key (user_id, day)
+);
+alter table public.ai_usage enable row level security;
+
+-- Atomically: verify the user is approved, check the daily cap, and claim one
+-- request. SECURITY DEFINER so it can read profiles / write ai_usage past RLS.
+-- The server calls it (service_role) with the validated user id. Raises
+-- 'not approved' or 'daily limit reached'; otherwise returns the new count.
+create or replace function public.claim_ai_request(p_uid uuid, p_cap int)
+returns int language plpgsql security definer set search_path = public as $fn$
+declare cur int;
+begin
+  if not exists (select 1 from public.profiles where id = p_uid and role in ('member','admin')) then
+    raise exception 'not approved';
+  end if;
+  select count into cur from public.ai_usage where user_id = p_uid and day = current_date;
+  cur := coalesce(cur, 0);
+  if cur >= p_cap then
+    raise exception 'daily limit reached';
+  end if;
+  insert into public.ai_usage (user_id, day, count) values (p_uid, current_date, 1)
+    on conflict (user_id, day) do update set count = public.ai_usage.count + 1
+    returning count into cur;
+  return cur;
+end;
+$fn$;
+revoke all on function public.claim_ai_request(uuid, int) from public, anon, authenticated;
+grant execute on function public.claim_ai_request(uuid, int) to service_role;
+
 -- ═════════════════════════════════════════════════════════════════════════════
 -- ⚑ MAKE YOURSELF ADMIN (do this once):
 --   1. Sign up in the app with YOUR email first.

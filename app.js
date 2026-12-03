@@ -7,8 +7,14 @@ import {
   listNotes, getNote, createNote, updateNote, deleteNote,
   listChat, addChat, getSharedNote,
   listSharedDecks, getSharedDeck, shareDeck, unshareDeck,
+  getAccessToken,
 } from "./store.js";
-import { generate, hasGeminiKey, getGeminiKey, setGeminiKey, getLang, setLang, onAiStatus, FIELDS } from "./ai.js";
+import { generate, hasGeminiKey, getGeminiKey, setGeminiKey, setTokenProvider, getLang, setLang, onAiStatus, FIELDS } from "./ai.js";
+
+// In cloud mode, approved members use a shared-key AI proxy (/api/gemini); the
+// proxy needs the user's session token, so register it. Local mode uses a
+// personal key only, so no provider is registered.
+setTokenProvider(backend === "cloud" ? getAccessToken : null);
 import { GOOGLE_CLIENT_ID, GOOGLE_API_KEY } from "./drive-config.js";
 
 // Output languages: value is the name used in the AI prompt; label is the native name.
@@ -359,6 +365,7 @@ function keyWizard(prefill = "") {
 
 async function ensureKey() {
   if (hasGeminiKey()) return true;
+  if (backend === "cloud") return true; // approved members use the shared AI proxy — no personal key needed
   return keyWizard("");
 }
 

@@ -64,6 +64,13 @@ export function onAuthChange(cb) {
   supabase.auth.onAuthStateChange((event, session) => cb(session?.user ?? null, event));
 }
 
+// The current session's access token (JWT), for authenticating to the AI proxy.
+export async function getAccessToken() {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  return data?.session?.access_token ?? null;
+}
+
 // ── Profiles / access control ────────────────────────────────────────────────
 export async function getProfile() {
   const user = await getUser();

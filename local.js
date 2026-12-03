@@ -13,6 +13,7 @@ const writeNotes = (a) => localStorage.setItem(K_NOTES, JSON.stringify(a));
 // ── Auth (auto-signed-in locally) ────────────────────────────────────────────
 export async function getUser() { return LOCAL_USER; }
 export function onAuthChange(cb) { setTimeout(() => cb(LOCAL_USER, "SIGNED_IN"), 0); }
+export async function getAccessToken() { return null; } // no server session in local mode
 export async function signIn() { return { user: LOCAL_USER }; }
 export async function signUp() { return { user: LOCAL_USER, session: {} }; }
 export async function signOut() { /* stay signed in in local mode */ }

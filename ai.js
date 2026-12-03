@@ -18,6 +18,16 @@ export function hasGeminiKey() {
   return getGeminiKey().length > 20;
 }
 
+// When the user has no personal key, AI calls route through a same-origin proxy
+// (/api/gemini) that holds a shared key, gated by the user's account + a daily
+// cap. The app registers a token provider (the Supabase access token) in cloud
+// mode; without it (local mode), a personal key is required.
+const PROXY_URL = "/api/gemini";
+let tokenProvider = null;
+export function setTokenProvider(fn) { tokenProvider = typeof fn === "function" ? fn : null; }
+async function getAuthToken() { try { return tokenProvider ? await tokenProvider() : null; } catch { return null; } }
+export function aiAvailable() { return hasGeminiKey() || !!tokenProvider; }
+
 // ── Output language (stored per-device; "auto" = match the source) ───────────
 const LANG_LS = "recall_lang";
 export function getLang() { try { return localStorage.getItem(LANG_LS) || "auto"; } catch { return "auto"; } }
@@ -577,13 +587,24 @@ async function callOnce(model, body, timeoutMs) {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res;
   try {
-    res = await fetch(endpoint(model), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
+    if (hasGeminiKey()) {
+      // Personal key → straight to Gemini.
+      res = await fetch(endpoint(model), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(body), signal: ctrl.signal,
+      });
+    } else {
+      // No personal key → shared-key proxy (gated by account + daily cap).
+      const token = await getAuthToken();
+      if (!token) { const e = new Error("Sign in to use AI, or add your own free Gemini key in the menu."); e.status = 401; e.capReached = true; throw e; }
+      res = await fetch(PROXY_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + token },
+        body: JSON.stringify({ model, body }), signal: ctrl.signal,
+      });
+    }
   } catch (err) {
+    if (err && err.capReached) throw err; // our own account error — surface it as-is
     const timedOut = err && err.name === "AbortError";
     const e = new Error(timedOut
       ? "Gemini is slow right now — retrying…"
@@ -596,9 +617,13 @@ async function callOnce(model, body, timeoutMs) {
   const data = await res.json().catch(() => null);
   if (res.ok) return data;
   const raw = data?.error?.message || "";
-  const e = new Error(mapError(res.status, raw));
+  const code = data?.error?.code || "";
+  // Proxy app-errors carry a user-ready message and shouldn't be retried.
+  const appErr = code === "DAILY_CAP" || code === "NOT_APPROVED" || code === "NO_SESSION" || code === "CONFIG";
+  const e = new Error(appErr && raw ? raw : mapError(res.status, raw));
   e.status = res.status;
   e.raw = raw;
+  if (appErr) e.capReached = true; // stop immediately — trying other models won't help
   // A per-DAY free-tier quota won't recover in seconds, so flag it to skip the
   // model immediately (each model has its own daily bucket) rather than retrying.
   const viol = (data?.error?.details || []).flatMap((d) => d.violations || []);
@@ -641,6 +666,7 @@ async function callGemini(body, tuning) {
       return await tryModel(model, body, attempts, t.timeoutMs);
     } catch (e) {
       lastErr = e;
+      if (e.capReached) throw e; // account / shared-cap error — stop, don't try other models
       if (e.status === 0 && /slow/i.test(e.message)) anyTimeout = true;
       if (e.perDay) { anyPerDay = true; status("That model's daily limit is used up — trying another…"); continue; }
       if (isModelUnavailable(e.status, e.raw)) continue; // try the next model
@@ -674,7 +700,7 @@ function textFrom(data) {
 // Public: run an AI task. Returns Markdown text (notes/lesson/chat) or a parsed
 // array (flashcards/quiz). Throws Error with a friendly .message on failure.
 export async function generate(task, payload) {
-  if (!hasGeminiKey()) {
+  if (!hasGeminiKey() && !tokenProvider) {
     const e = new Error("No Gemini API key set.");
     e.code = "NO_KEY";
     throw e;
