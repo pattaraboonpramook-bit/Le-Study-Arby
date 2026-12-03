@@ -231,6 +231,56 @@ function markTool(tool) {
   set[tool] = 1; try { localStorage.setItem(key, JSON.stringify(set)); } catch {}
   if (POLY_TOOLS.every((t) => set[t])) celebrate("polymath");
 }
+// Roll up on-device study data (flashcard mastery, due load, quiz & test scores)
+// into dashboard numbers. Everything here reads localStorage — no network.
+function computeProgress() {
+  const notes = state.notes || [];
+  const now = Date.now();
+  let totalCards = 0, mastered = 0, learning = 0, due = 0;
+  let quizAttempts = 0, quizPctSum = 0, testsTaken = 0, testMark = 0, testMax = 0;
+  for (const m of notes) {
+    const id = m.id;
+    const cnt = getFcCount(id);
+    if (cnt != null && cnt > 0) totalCards += cnt;
+    const srs = getSRS(id);
+    for (const k in srs) { const lvl = srs[k] || 0; if (lvl >= SRS_MASTERED) mastered++; else if (lvl > 0) learning++; }
+    due += dueInNote(id, now);
+    for (const a of getQuizHist(id)) { if (a && a.total) { quizAttempts++; quizPctSum += a.score / a.total; } }
+    const t = getTestLS(id);
+    if (t && t.result && typeof t.result.max === "number" && t.result.max > 0) { testsTaken++; testMark += t.result.awarded || 0; testMax += t.result.max; }
+  }
+  return {
+    totalCards, mastered, learning, due,
+    quizAttempts, avgQuiz: quizAttempts ? Math.round((quizPctSum / quizAttempts) * 100) : null,
+    testsTaken, avgTest: testMax ? Math.round((testMark / testMax) * 100) : null,
+  };
+}
+function progressSectionHTML() {
+  const p = computeProgress();
+  const weak = weakQuizNotes();
+  const tile = (ic, val, lbl) => `<div class="pstat"><div class="pstat-ic">${ic}</div><div class="pstat-val">${val}</div><div class="pstat-lbl">${lbl}</div></div>`;
+  const tiles =
+    tile("🎴", p.totalCards, "cards") +
+    tile("✅", p.mastered, "mastered") +
+    tile("📅", p.due, "due now") +
+    tile("❓", p.avgQuiz == null ? "—" : p.avgQuiz + "%", "avg quiz") +
+    tile("📝", p.testsTaken, p.testsTaken === 1 ? "test done" : "tests done") +
+    tile("🔥", state.streak, state.streak === 1 ? "day streak" : "day streak");
+  const total = p.totalCards || 0;
+  const neu = Math.max(0, total - p.mastered - p.learning);
+  const seg = (n, cls) => (n > 0 ? `<span class="pseg ${cls}" style="flex:${n}"></span>` : "");
+  const bar = total
+    ? `<div class="pmwrap"><div class="pmbar">${seg(p.mastered, "m")}${seg(p.learning, "l")}${seg(neu, "n")}</div>
+        <div class="pmlegend"><span><i class="m"></i>${p.mastered} mastered</span><span><i class="l"></i>${p.learning} learning</span><span><i class="n"></i>${neu} new</span></div></div>`
+    : "";
+  const weakHTML = weak.length
+    ? `<h3 class="stats-h" style="margin-top:22px">Worth another look</h3>
+       <div class="weak-list">${weak.slice(0, 6).map((w) => `<button class="weak-item" data-note="${w.id}"><span class="weak-title">${escapeHtml(w.title)}</span><span class="weak-score">${w.pct}%</span></button>`).join("")}</div>`
+    : "";
+  return `<h3 class="stats-h" style="margin-top:4px">Your progress</h3>
+    <div class="pstats">${tiles}</div>${bar}${weakHTML}`;
+}
+
 function openStats() {
   const info = levelInfo();
   const earned = getEarned();
@@ -251,12 +301,14 @@ function openStats() {
         <div class="stats-chips"><span class="spill">🔥 ${state.streak}-day streak</span><span class="spill">📚 ${notes} notes</span><span class="spill">🏅 ${earnedCount()}/${ACHIEVEMENTS.length}</span></div>
       </div>
     </div>
+    ${progressSectionHTML()}
     <h3 class="stats-h">Achievements</h3>
     <div class="ach-grid">${grid}</div>
   </div>`;
   document.body.appendChild(o);
   o.addEventListener("click", (e) => { if (e.target === o) o.remove(); });
   $("#stats-close").onclick = () => o.remove();
+  $$("#stats-overlay .weak-item").forEach((b) => (b.onclick = () => { o.remove(); openNote(b.dataset.note); }));
 }
 
 // Ask for the Gemini key (saved in this browser only). Returns true if we have one.

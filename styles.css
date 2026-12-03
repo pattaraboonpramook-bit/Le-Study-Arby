@@ -900,6 +900,21 @@ textarea.input { resize: vertical; min-height: 120px; line-height: 1.65; }
 .stats-chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .spill { font-size: .78rem; font-weight: 600; background: var(--surface-2); padding: 5px 11px; border-radius: 999px; }
 .stats-h { font-family: var(--font-display); font-weight: 600; margin-bottom: 12px; }
+/* Progress dashboard (inside the stats overlay) */
+.pstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+.pstat { background: var(--surface-2); border: 1px solid var(--border-2); border-radius: 12px; padding: 12px 10px; text-align: center; }
+.pstat-ic { font-size: 1.05rem; }
+.pstat-val { font-family: var(--font-display); font-optical-sizing: auto; font-weight: 600; font-size: 1.35rem; line-height: 1.1; margin-top: 2px; }
+.pstat-lbl { font-size: .66rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
+.pmwrap { margin-bottom: 4px; }
+.pmbar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border-2); }
+.pseg { display: block; min-width: 0; }
+.pseg.m { background: var(--good); } .pseg.l { background: var(--accent); } .pseg.n { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+.pmlegend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: .78rem; color: var(--text-2); }
+.pmlegend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+.pmlegend i.m { background: var(--good); } .pmlegend i.l { background: var(--accent); } .pmlegend i.n { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+@media (max-width: 460px) { .pstats { grid-template-columns: repeat(2, 1fr); } }
+
 .ach-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ach { display: flex; gap: 11px; align-items: center; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); }
 .ach.locked { opacity: .5; }
