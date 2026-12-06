@@ -242,6 +242,21 @@ $fn$;
 revoke all on function public.claim_ai_request(uuid, int) from public, anon, authenticated;
 grant execute on function public.claim_ai_request(uuid, int) to service_role;
 
+-- ── WEB PUSH SUBSCRIPTIONS (daily review reminders) ──────────────────────────
+-- One row per device subscription. Only the server (service_role) reads/writes
+-- it: the /api/push-subscribe function saves them, the /api/cron-reminders cron
+-- sends to them. RLS on with NO policies, so clients can't read others'.
+create table if not exists public.push_subscriptions (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  endpoint   text not null unique,
+  p256dh     text not null,
+  auth       text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subs_user_idx on public.push_subscriptions (user_id);
+alter table public.push_subscriptions enable row level security;
+
 -- ═════════════════════════════════════════════════════════════════════════════
 -- ⚑ MAKE YOURSELF ADMIN (do this once):
 --   1. Sign up in the app with YOUR email first.

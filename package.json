@@ -1,0 +1,8 @@
+{
+  "name": "recall",
+  "private": true,
+  "description": "Recall — serverless functions (static site + /api). The web app itself is plain static files served from the repo root.",
+  "dependencies": {
+    "web-push": "3.6.7"
+  }
+}

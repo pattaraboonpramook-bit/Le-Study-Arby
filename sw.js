@@ -2,7 +2,7 @@
 // App-shell caching so the app launches offline. Never caches /api/* (those
 // always need the network) or Supabase requests. Static assets: stale-while-
 // revalidate. Navigations: network-first, falling back to the cached shell.
-const VERSION = "recall-v82";
+const VERSION = "recall-v83";
 const CORE = [
   "./",
   "index.html",
@@ -14,6 +14,7 @@ const CORE = [
   "ai.js",
   "ai-config.js",
   "drive-config.js",
+  "push-config.js",
   "utils.js",
   "gamify.js",
   "manifest.webmanifest",
@@ -21,6 +22,31 @@ const CORE = [
   "icons/icon-192.png",
   "icons/icon-512.png",
 ];
+
+// ── Web Push (daily review reminders) ────────────────────────────────────────
+self.addEventListener("push", (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch {}
+  const title = data.title || "Recall";
+  const body = data.body || "Time for your daily review 📅";
+  e.waitUntil(self.registration.showNotification(title, {
+    body,
+    icon: "icons/icon-192.png",
+    badge: "icons/icon-192.png",
+    tag: "recall-review",     // replace an earlier reminder instead of stacking
+    data: { url: data.url || "./" },
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || "./";
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((cs) => {
+      for (const c of cs) { if ("focus" in c) { try { c.navigate(url); } catch {} return c.focus(); } }
+      if (self.clients.openWindow) return self.clients.openWindow(url);
+    })
+  );
+});
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));

@@ -1,6 +1,10 @@
 {
   "version": 2,
   "builds": [
+    { "src": "api/*.js", "use": "@vercel/node" },
     { "src": "**/*", "use": "@vercel/static" }
+  ],
+  "crons": [
+    { "path": "/api/cron-reminders", "schedule": "0 16 * * *" }
   ]
 }

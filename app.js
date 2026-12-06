@@ -16,6 +16,58 @@ import { generate, hasGeminiKey, getGeminiKey, setGeminiKey, setTokenProvider, g
 // personal key only, so no provider is registered.
 setTokenProvider(backend === "cloud" ? getAccessToken : null);
 import { GOOGLE_CLIENT_ID, GOOGLE_API_KEY } from "./drive-config.js";
+import { VAPID_PUBLIC_KEY } from "./push-config.js";
+
+// ── Web Push — daily review reminders (opt-in, cloud only) ───────────────────
+const pushConfigured = () => backend === "cloud" && typeof VAPID_PUBLIC_KEY === "string" && VAPID_PUBLIC_KEY.length > 20;
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+function urlB64ToUint8Array(base64) {
+  const pad = "=".repeat((4 - (base64.length % 4)) % 4);
+  const b64 = (base64 + pad).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function getPushSub() {
+  if (!pushSupported()) return null;
+  try { const reg = await navigator.serviceWorker.ready; return await reg.pushManager.getSubscription(); } catch { return null; }
+}
+async function isPushOn() { return !!(await getPushSub()); }
+async function enablePush() {
+  if (!pushConfigured()) { toast("Reminders aren't set up yet.", "error"); return; }
+  if (!pushSupported()) { toast("Reminders need a modern browser. On iPhone, install the app to your Home Screen first (Share → Add to Home Screen).", "error"); return; }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { toast("Notifications are blocked — allow them for this site in your browser settings.", "error"); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(VAPID_PUBLIC_KEY) });
+    const token = await getAccessToken();
+    if (!token) { toast("Sign in first.", "error"); return; }
+    const r = await fetch("/api/push-subscribe", {
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + token },
+      body: JSON.stringify({ action: "subscribe", subscription: sub.toJSON() }),
+    });
+    if (!r.ok) throw new Error("Couldn't save your reminder subscription.");
+    toast("Daily review reminders on 🔔", "success");
+  } catch (err) { toast(err.message || "Couldn't turn on reminders.", "error"); }
+}
+async function disablePush() {
+  try {
+    const sub = await getPushSub();
+    if (sub) {
+      const token = await getAccessToken();
+      try {
+        await fetch("/api/push-subscribe", {
+          method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + (token || "") },
+          body: JSON.stringify({ action: "unsubscribe", subscription: sub.toJSON() }),
+        });
+      } catch {}
+      await sub.unsubscribe();
+    }
+    toast("Reminders off", "success");
+  } catch { toast("Couldn't turn off reminders.", "error"); }
+}
 
 // Output languages: value is the name used in the AI prompt; label is the native name.
 const LANGS = [
@@ -963,6 +1015,7 @@ function wireTopbar() {
        <div class="divider"></div>
        <button id="menu-key">🔑 ${hasGeminiKey() ? "Change" : "Add"} Gemini key</button>
        <div class="menu-lang"><span>🌐 Language</span><select id="menu-lang-select">${LANGS.map((l) => `<option value="${l.v}"${getLang() === l.v ? " selected" : ""}>${l.n}</option>`).join("")}</select></div>` +
+      (pushConfigured() && pushSupported() ? `<button id="menu-push">🔔 Daily reminders</button>` : "") +
       (state.role === "admin" ? `<button id="menu-admin">🛡 Admin panel</button>` : "") +
       `<button id="menu-export">⬇ Back up my notes</button>
        <button id="menu-import">⬆ Restore from backup</button>` +
@@ -980,6 +1033,11 @@ function wireTopbar() {
       toast(langSel.value === "auto" ? "Language: auto — matches your material" : `Output language: ${name} ✓`, "success");
       menu.remove();
     };
+    const pushBtn = $("#menu-push");
+    if (pushBtn) {
+      isPushOn().then((on) => { pushBtn.innerHTML = `🔔 Daily reminders: ${on ? "On ✓" : "Off"}`; });
+      pushBtn.onclick = async () => { menu.remove(); (await isPushOn()) ? disablePush() : enablePush(); };
+    }
     if (state.role === "admin") { const a = $("#menu-admin"); if (a) a.onclick = () => { menu.remove(); goAdmin(); }; }
     $("#menu-export").onclick = () => { menu.remove(); exportData(); };
     $("#menu-import").onclick = () => { menu.remove(); pickImportFile(); };
@@ -4355,7 +4413,10 @@ async function boot() {
   });
   state.user = await getUser();
   if (state.recovery) return;      // arrived via a reset link; recovery screen is showing
-  if (state.user) await enterApp();
-  else render();
+  if (state.user) {
+    await enterApp();
+    // Opened from a review reminder notification → jump straight to Daily Review.
+    if (new URLSearchParams(location.search).get("review") === "1") goToday();
+  } else render();
 }
 boot();
