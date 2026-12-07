@@ -1,7 +1,8 @@
 {
   "name": "recall",
   "private": true,
-  "description": "Recall — serverless functions (static site + /api). The web app itself is plain static files served from the repo root.",
+  "type": "module",
+  "description": "Recall — static PWA (ESM modules served from the repo root) plus serverless functions in /api (CommonJS, pinned by api/package.json).",
   "dependencies": {
     "web-push": "3.6.7"
   }

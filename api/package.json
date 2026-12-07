@@ -1,0 +1,4 @@
+{
+  "comment": "Pins the serverless functions in this folder to CommonJS (module.exports / require), even though the root package.json is an ES module. Keeps api/*.js unchanged.",
+  "type": "commonjs"
+}

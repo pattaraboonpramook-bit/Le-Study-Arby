@@ -2,7 +2,7 @@
 // App-shell caching so the app launches offline. Never caches /api/* (those
 // always need the network) or Supabase requests. Static assets: stale-while-
 // revalidate. Navigations: network-first, falling back to the cached shell.
-const VERSION = "recall-v85";
+const VERSION = "recall-v86";
 const CORE = [
   "./",
   "index.html",
@@ -12,6 +12,7 @@ const CORE = [
   "local.js",
   "supabase.js",
   "ai.js",
+  "quiz-logic.js",
   "ai-config.js",
   "drive-config.js",
   "push-config.js",

@@ -17,6 +17,7 @@ import { generate, hasGeminiKey, getGeminiKey, setGeminiKey, setTokenProvider, g
 setTokenProvider(backend === "cloud" ? getAccessToken : null);
 import { GOOGLE_CLIENT_ID, GOOGLE_API_KEY } from "./drive-config.js";
 import { VAPID_PUBLIC_KEY } from "./push-config.js";
+import { qIsMcq, qIsWritten, quizOutcome } from "./quiz-logic.js";
 
 // ── Web Push — daily review reminders (opt-in, cloud only) ───────────────────
 const pushConfigured = () => backend === "cloud" && typeof VAPID_PUBLIC_KEY === "string" && VAPID_PUBLIC_KEY.length > 20;
@@ -2940,8 +2941,7 @@ async function generateFlashcards() {
 // questions (short/long) that are answered in text or with a photo of your work
 // and marked by Gemini on submit — MCQ-only quizzes behave exactly as before.
 const QUIZ_FOCUS_PH = "Tell the quiz what to focus on — e.g. “Only chapter 3; test dates and names, not definitions; add questions on the causes of the Revolution.”";
-const qIsWritten = (q) => q && (q.type === "short" || q.type === "long");
-const qIsMcq = (q) => q && !qIsWritten(q) && Array.isArray(q.options);
+// qIsMcq / qIsWritten / quizOutcome are imported from ./quiz-logic.js (shared with the test).
 
 // Just the question cards + score card (the part that updates when you answer).
 // Kept separate from the panel so answering re-renders ONLY this, leaving the
@@ -2951,9 +2951,7 @@ function quizCardsHTML() {
   const answered = state.quiz.answers;
   // MCQ-only. (Written questions live in the Test tool; render only MCQs here,
   // keeping original indices so any legacy stored quiz still works.)
-  const mcqIdx = quiz.map((q, i) => (qIsMcq(q) ? i : -1)).filter((i) => i >= 0);
-  const done = mcqIdx.length > 0 && mcqIdx.every((i) => answered[i] !== undefined);
-  const score = mcqIdx.reduce((s, i) => s + (answered[i] === quiz[i].answer ? 1 : 0), 0);
+  const { total, done, score } = quizOutcome(quiz, answered);
 
   const cards = quiz.map((q, qi) => {
     if (!qIsMcq(q)) return "";
@@ -2976,8 +2974,8 @@ function quizCardsHTML() {
   }).join("");
 
   const scoreCard = done
-    ? `<div class="quiz-score"><div class="num">${score}/${mcqIdx.length}</div>
-        <p style="color:var(--text-2);margin:6px 0 14px">${score === mcqIdx.length ? "Perfect! 🎉" : score >= mcqIdx.length * 0.7 ? "Nicely done." : "Keep studying — review the explanations above."}</p>
+    ? `<div class="quiz-score"><div class="num">${score}/${total}</div>
+        <p style="color:var(--text-2);margin:6px 0 14px">${score === total ? "Perfect! 🎉" : score >= total * 0.7 ? "Nicely done." : "Keep studying — review the explanations above."}</p>
         <button class="btn btn-primary btn-sm" id="quiz-retake">↻ Retake</button></div>`
     : "";
   return cards + scoreCard;
@@ -3042,19 +3040,13 @@ function refreshQuizCards() {
 function onQuizOptionClick(qi, oi) {
   if (state.quiz.answers[qi] !== undefined) return; // already answered
   state.quiz.answers[qi] = oi;
-  const quiz = state.current.quiz || [];
-  const mcqIdx = quiz.map((q, i) => (qIsMcq(q) ? i : -1)).filter((i) => i >= 0);
-  const done = mcqIdx.length > 0 && mcqIdx.every((i) => state.quiz.answers[i] !== undefined);
-  let score = 0;
-  if (done) {
-    score = mcqIdx.reduce((s, i) => s + (state.quiz.answers[i] === quiz[i].answer ? 1 : 0), 0);
-    pushQuizHist(state.current.id, score, mcqIdx.length); // record before refresh so the strip shows it
-  }
+  const { total, done, score } = quizOutcome(state.current.quiz || [], state.quiz.answers);
+  if (done) pushQuizHist(state.current.id, score, total); // record before refresh so the strip shows it
   refreshQuizCards();
   if (done) {
-    if (score / mcqIdx.length >= 0.7) confetti();
+    if (score / total >= 0.7) confetti();
     award(4 + score * 2);
-    if (score === mcqIdx.length) celebrate("quiz-ace");
+    if (score === total) celebrate("quiz-ace");
   }
 }
 function wireQuiz() {
