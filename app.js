@@ -2798,6 +2798,10 @@ function flashTabHTML() {
   const card = cards[idx];
   const srs = getSRS(state.current.id);
   const mastered = cards.reduce((m, _, i) => m + ((srs[i] || 0) >= SRS_MASTERED ? 1 : 0), 0);
+  // Projected next-review intervals for the current card (shown on the rate buttons).
+  const sched = getSched(state.current.id);
+  const good = nextSchedule(sched[idx], "good", Date.now());
+  const easy = nextSchedule(sched[idx], "easy", Date.now());
   return toolsBar("flashcards") + focusBoxHTML("flashcards", FC_FOCUS_PH) + `<div class="panel fc-stage${state.fc.flipped ? " flipped" : ""}">
     <div class="fc-progress">Card ${state.fc.i + 1} of ${cards.length} · <span class="fc-mastered">Mastered ${mastered}/${cards.length}</span></div>
     <div class="flashcard ${state.fc.flipped ? "flipped" : ""}" id="flashcard">
@@ -2810,9 +2814,9 @@ function flashTabHTML() {
     <div class="fc-rate">
       <span class="fc-rate-label">How well did you know it?</span>
       <div class="fc-rate-btns">
-        <button class="fc-rate-btn again" data-rate="again">Again</button>
-        <button class="fc-rate-btn good" data-rate="good">Good</button>
-        <button class="fc-rate-btn easy" data-rate="easy">Easy</button>
+        <button class="fc-rate-btn again" data-rate="again">Again<span class="fc-rate-when">&lt;10m</span></button>
+        <button class="fc-rate-btn good" data-rate="good">Good<span class="fc-rate-when">${good.interval}d</span></button>
+        <button class="fc-rate-btn easy" data-rate="easy">Easy<span class="fc-rate-when">${easy.interval}d</span></button>
       </div>
     </div>
     <div class="fc-nav">
@@ -3263,8 +3267,7 @@ function wireTest() {
       renderNotePanel();
     }));
     $$(".test-input, .test-textarea").forEach((el) => {
-      el.oninput = () => { state.test.answers[+el.dataset.q] = el.value; };
-      el.onblur = () => { setTestLS(state.current.id, state.test); };
+      el.oninput = () => { state.test.answers[+el.dataset.q] = el.value; setTestLS(state.current.id, state.test); };
     });
     $$(".test-cam").forEach((b) => (b.onclick = () => openCamera(testCamTarget(+b.dataset.q))));
     $$(".test-upload").forEach((b) => (b.onclick = () => { const fi = b.parentElement.querySelector(".test-file"); if (fi) fi.click(); }));
