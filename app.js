@@ -2943,12 +2943,11 @@ const QUIZ_FOCUS_PH = "Tell the quiz what to focus on — e.g. “Only chapter 3
 const qIsWritten = (q) => q && (q.type === "short" || q.type === "long");
 const qIsMcq = (q) => q && !qIsWritten(q) && Array.isArray(q.options);
 
-function quizTabHTML() {
+// Just the question cards + score card (the part that updates when you answer).
+// Kept separate from the panel so answering re-renders ONLY this, leaving the
+// quiz-tutor chat (and any text you've typed / reply in flight) untouched.
+function quizCardsHTML() {
   const quiz = state.current.quiz || [];
-  if (quiz.length === 0) {
-    return toolsBar("quiz") + focusBoxHTML("quiz", QUIZ_FOCUS_PH)
-      + genCTA("❓", "No quiz yet", "Generate a practice quiz from your notes.", "gen-quiz", "Generate quiz");
-  }
   const answered = state.quiz.answers;
   // MCQ-only. (Written questions live in the Test tool; render only MCQs here,
   // keeping original indices so any legacy stored quiz still works.)
@@ -2981,10 +2980,20 @@ function quizTabHTML() {
         <p style="color:var(--text-2);margin:6px 0 14px">${score === mcqIdx.length ? "Perfect! 🎉" : score >= mcqIdx.length * 0.7 ? "Nicely done." : "Keep studying — review the explanations above."}</p>
         <button class="btn btn-primary btn-sm" id="quiz-retake">↻ Retake</button></div>`
     : "";
+  return cards + scoreCard;
+}
 
-  return toolsBar("quiz") + focusBoxHTML("quiz", QUIZ_FOCUS_PH) + `<div class="panel quiz">${quizHistLine(state.current.id)}${cards}${scoreCard}
-    <div style="text-align:center"><button class="btn btn-outline btn-sm" id="regen-quiz">↻ New quiz</button></div></div>`
-    + quizChatHTML();
+function quizTabHTML() {
+  const quiz = state.current.quiz || [];
+  if (quiz.length === 0) {
+    return toolsBar("quiz") + focusBoxHTML("quiz", QUIZ_FOCUS_PH)
+      + genCTA("❓", "No quiz yet", "Generate a practice quiz from your notes.", "gen-quiz", "Generate quiz");
+  }
+  return toolsBar("quiz") + focusBoxHTML("quiz", QUIZ_FOCUS_PH) + `<div class="panel quiz">
+      <div id="quiz-hist">${quizHistLine(state.current.id)}</div>
+      <div id="quiz-cards">${quizCardsHTML()}</div>
+      <div style="text-align:center;margin-top:10px"><button class="btn btn-outline btn-sm" id="regen-quiz">↻ New quiz</button></div>
+    </div>` + quizChatHTML();
 }
 
 // A quiz tutor chat: discuss the questions and your answers, ask why something's
@@ -3014,31 +3023,46 @@ function quizHistLine(id) {
   const chips = h.slice(-6).map((a) => `<span class="qh-chip">${a.score}/${a.total}</span>`).join("");
   return `<div class="quiz-hist"><span class="qh-label">Best ${best.score}/${best.total} · ${h.length} attempt${h.length === 1 ? "" : "s"}</span><div class="qh-chips">${chips}</div></div>`;
 }
+// Wire just the cards region (#quiz-cards): option clicks + "explain" + retake.
+// Re-called after each partial refresh.
+function wireQuizCards() {
+  $$("#quiz-cards .q-opt").forEach((b) => (b.onclick = () => onQuizOptionClick(+b.dataset.q, +b.dataset.o)));
+  $$("#quiz-cards .q-why").forEach((b) => (b.onclick = () => explainQuizQuestion(+b.dataset.q)));
+  const rt = $("#quiz-retake"); if (rt) rt.onclick = () => { state.quiz = { answers: {} }; refreshQuizCards(); };
+}
+// Re-render ONLY the cards + score (and refresh the history strip) — never the
+// quiz-tutor chat below it.
+function refreshQuizCards() {
+  const c = $("#quiz-cards"); if (!c) return;
+  c.innerHTML = quizCardsHTML();
+  wireQuizCards();
+  typesetMath(c);
+  const h = $("#quiz-hist"); if (h) h.innerHTML = quizHistLine(state.current.id);
+}
+function onQuizOptionClick(qi, oi) {
+  if (state.quiz.answers[qi] !== undefined) return; // already answered
+  state.quiz.answers[qi] = oi;
+  const quiz = state.current.quiz || [];
+  const mcqIdx = quiz.map((q, i) => (qIsMcq(q) ? i : -1)).filter((i) => i >= 0);
+  const done = mcqIdx.length > 0 && mcqIdx.every((i) => state.quiz.answers[i] !== undefined);
+  let score = 0;
+  if (done) {
+    score = mcqIdx.reduce((s, i) => s + (state.quiz.answers[i] === quiz[i].answer ? 1 : 0), 0);
+    pushQuizHist(state.current.id, score, mcqIdx.length); // record before refresh so the strip shows it
+  }
+  refreshQuizCards();
+  if (done) {
+    if (score / mcqIdx.length >= 0.7) confetti();
+    award(4 + score * 2);
+    if (score === mcqIdx.length) celebrate("quiz-ace");
+  }
+}
 function wireQuiz() {
   $$(".diff-opt").forEach((b) => (b.onclick = () => { setDifficulty(b.dataset.diff); renderNotePanel(); }));
   $$(".num-opt").forEach((b) => (b.onclick = () => { setCount(b.dataset.kind, +b.dataset.count); renderNotePanel(); }));
-  $$(".q-why").forEach((b) => (b.onclick = () => explainQuizQuestion(+b.dataset.q)));
   // (The focus box is wired centrally in renderNotePanel via wireFocusBoxes.)
   const g = $("#gen-quiz"); if (g) { g.onclick = () => generateQuiz(); return; }
-  $$(".q-opt").forEach((b) => (b.onclick = () => {
-    const qi = +b.dataset.q;
-    if (state.quiz.answers[qi] !== undefined) return;
-    state.quiz.answers[qi] = +b.dataset.o;
-    const quiz = state.current.quiz || [];
-    const mcqIdx = quiz.map((q, i) => (qIsMcq(q) ? i : -1)).filter((i) => i >= 0);
-    const done = mcqIdx.length > 0 && mcqIdx.every((i) => state.quiz.answers[i] !== undefined);
-    if (done) {
-      const score = mcqIdx.reduce((s, i) => s + (state.quiz.answers[i] === quiz[i].answer ? 1 : 0), 0);
-      pushQuizHist(state.current.id, score, mcqIdx.length); // record before re-render so it shows
-      renderNotePanel();
-      if (score / mcqIdx.length >= 0.7) confetti();
-      award(4 + score * 2);
-      if (score === mcqIdx.length) celebrate("quiz-ace");
-    } else {
-      renderNotePanel();
-    }
-  }));
-  const rt = $("#quiz-retake"); if (rt) rt.onclick = () => { state.quiz = { answers: {} }; renderNotePanel(); };
+  wireQuizCards();
   const rq = $("#regen-quiz"); if (rq) rq.onclick = () => generateQuiz();
 
   const qcf = $("#quizchat-form");
@@ -3252,6 +3276,15 @@ function testQuestionHTML(q, qi, answers, result) {
   return `<div class="test-q">${head}${body}</div>`;
 }
 
+// Update the "X / N answered" counter in place (no re-render).
+function updateTestProgress() {
+  const el = $(".test-progress");
+  const t = state.test;
+  if (!el || !t || !Array.isArray(t.questions)) return;
+  const qs = t.questions, answers = t.answers || {};
+  const done = qs.filter((q, i) => isAnswered(q, i, answers)).length;
+  el.textContent = `${done} / ${qs.length} answered · ${testMaxMarks(qs)} marks total`;
+}
 function wireTest() {
   $$(".diff-opt").forEach((b) => (b.onclick = () => { setDifficulty(b.dataset.diff); renderNotePanel(); }));
   $$(".num-opt").forEach((b) => (b.onclick = () => { setCount(b.dataset.kind, +b.dataset.count); renderNotePanel(); }));
@@ -3262,12 +3295,17 @@ function wireTest() {
   const graded = t && t.result;
   if (t && !graded) {
     $$(".test .q-opt").forEach((b) => (b.onclick = () => {
-      state.test.answers[+b.dataset.q] = +b.dataset.o;
+      const qi = +b.dataset.q, oi = +b.dataset.o;
+      state.test.answers[qi] = oi;
       setTestLS(state.current.id, state.test);
-      renderNotePanel();
+      // Toggle the highlight on just this question — no full re-render, so any
+      // written answer you're typing keeps its focus and text.
+      const card = b.closest(".test-q");
+      if (card) card.querySelectorAll(".q-opt").forEach((o) => o.classList.toggle("selected", +o.dataset.o === oi));
+      updateTestProgress();
     }));
     $$(".test-input, .test-textarea").forEach((el) => {
-      el.oninput = () => { state.test.answers[+el.dataset.q] = el.value; setTestLS(state.current.id, state.test); };
+      el.oninput = () => { state.test.answers[+el.dataset.q] = el.value; setTestLS(state.current.id, state.test); updateTestProgress(); };
     });
     $$(".test-cam").forEach((b) => (b.onclick = () => openCamera(testCamTarget(+b.dataset.q))));
     $$(".test-upload").forEach((b) => (b.onclick = () => { const fi = b.parentElement.querySelector(".test-file"); if (fi) fi.click(); }));
