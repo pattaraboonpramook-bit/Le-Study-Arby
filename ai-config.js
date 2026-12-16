@@ -22,9 +22,11 @@ export const GEMINI_MODEL = "gemini-3.5-flash";
 // it on, set ANTHROPIC_API_KEY in the Vercel project; until then, picking Claude
 // returns a friendly "not configured yet" message and Gemini keeps working.
 //
-// COST NOTE: claude-opus-5-5 is a premium model (~$4 / $20 per million input /
-// output tokens) — far costlier per request than Gemini's free flash tier, and it
-// shares the same per-user daily cap (AI_DAILY_CAP). For a class on a shared key,
-// switching this to "claude-haiku-5-5" (~$0.10 / $0.50) is a one-line change that
-// cuts the bill ~40× and is still plenty for study notes / quizzes / flashcards.
-export const CLAUDE_MODEL = "claude-opus-5-5";
+// COST NOTE: this is the cost-safe default for a class on a shared key.
+// claude-haiku-5-5 (~$0.10 / $0.50 per million input / output tokens) is the
+// cheapest Claude model and still plenty for study notes / quizzes / flashcards,
+// yet it shares the same per-user daily cap (AI_DAILY_CAP) and — unlike Gemini's
+// free flash tier — still costs real money per request. For noticeably stronger
+// reasoning (at ~20× / ~40× the price) switch to "claude-sonnet-5-5" or
+// "claude-opus-5-5"; it's a one-line change and nothing else needs to move.
+export const CLAUDE_MODEL = "claude-haiku-5-5";
