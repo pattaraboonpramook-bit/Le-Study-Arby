@@ -2,7 +2,7 @@
 // Calls the Gemini API directly from the browser using the key in ai-config.js.
 // Tasks: notes | lesson | flashcards | quiz | test | testgrade | chat | quizchat | ask | merge | specialist | document | image | audio
 // Field specialties (lens + signature tool) live in FIELDS, applied via payload.field.
-import { GEMINI_MODEL } from "./ai-config.js";
+import { GEMINI_MODEL, CLAUDE_MODEL } from "./ai-config.js";
 
 const MAX_SOURCE = 600_000;
 
@@ -27,6 +27,26 @@ let tokenProvider = null;
 export function setTokenProvider(fn) { tokenProvider = typeof fn === "function" ? fn : null; }
 async function getAuthToken() { try { return tokenProvider ? await tokenProvider() : null; } catch { return null; } }
 export function aiAvailable() { return hasGeminiKey() || !!tokenProvider; }
+
+// ── AI provider ("gemini" | "claude"; per-device) ─────────────────────────────
+// Gemini is the default and the only provider available with a personal key or in
+// local mode. Claude runs ONLY through the shared-key proxy (cloud mode), so if
+// it's picked without a proxy token we transparently fall back to Gemini.
+const PROVIDER_LS = "recall_ai_provider";
+export function getAiProvider() {
+  try { return localStorage.getItem(PROVIDER_LS) === "claude" ? "claude" : "gemini"; } catch { return "gemini"; }
+}
+export function setAiProvider(v) { try { localStorage.setItem(PROVIDER_LS, v === "claude" ? "claude" : "gemini"); } catch {} }
+
+// The provider actually used for a given task. Claude can't watch YouTube videos
+// or transcribe audio, so those tasks always use Gemini; and Claude needs the
+// proxy, so without a token we fall back to Gemini too.
+function effectiveProvider(task) {
+  if (getAiProvider() !== "claude") return "gemini";
+  if (task === "video" || task === "audio") return "gemini"; // Claude can't do these
+  if (!tokenProvider) return "gemini";                        // no proxy → Claude unavailable
+  return "claude";
+}
 
 // ── Output language (stored per-device; "auto" = match the source) ───────────
 const LANG_LS = "recall_lang";
@@ -356,6 +376,11 @@ function endpoint(model) {
 // as a last resort in case demand shifts.
 const MODEL_CHAIN = [...new Set([GEMINI_MODEL, "gemini-3.5-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-flash-lite-latest"])];
 
+// Claude has no free-tier overload problem to ride out, so its "chain" is just the
+// one configured model — no surprise cost/quality jumps from an automatic fallback.
+const CLAUDE_MODEL_CHAIN = [CLAUDE_MODEL];
+function modelChain(provider) { return provider === "claude" ? CLAUDE_MODEL_CHAIN : MODEL_CHAIN; }
+
 // Normalize any YouTube URL to the clean form Gemini accepts. Extra params like
 // &t= (timestamp) or &list= (playlist) make Gemini reject the request, and they
 // get added automatically when you copy a link from a playlist or at a timestamp.
@@ -529,18 +554,20 @@ function buildBody(task, payload, cfg) {
   };
 }
 
-function mapError(status, msg) {
-  if (/API key not valid|API_KEY_INVALID|invalid.*key/i.test(msg)) return "Your Gemini API key is invalid — add a valid one.";
-  if (status === 429) return "Gemini's free tier is busy right now — wait a minute and try again.";
-  if (status === 403) return "Gemini denied the request — the key may be restricted, or the API isn't enabled for it.";
-  if (status === 503 || /overloaded|unavailable/i.test(msg)) return "Gemini is overloaded right now (free tier). Give it a moment and try again.";
-  if (status >= 500) return "Gemini had a server error — please try again.";
+function mapError(provider, status, msg) {
+  const name = provider === "claude" ? "Claude" : "Gemini";
+  if (/API key not valid|API_KEY_INVALID|invalid.*key|authentication_error/i.test(msg)) return provider === "claude" ? "The shared Claude key is invalid — ask the class admin." : "Your Gemini API key is invalid — add a valid one.";
+  if (status === 429) return provider === "claude" ? "Claude is busy right now — wait a moment and try again." : "Gemini's free tier is busy right now — wait a minute and try again.";
+  if (status === 403) return `${name} denied the request — the key may be restricted, or the API isn't enabled for it.`;
+  if (status === 503 || status === 529 || /overloaded|unavailable/i.test(msg)) return `${name} is overloaded right now. Give it a moment and try again.`;
+  if (status >= 500) return `${name} had a server error — please try again.`;
   return msg || `Request failed (${status}).`;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Transient statuses worth retrying (overload, rate-limit, gateway, timeout, network=0).
-const RETRYABLE = new Set([0, 408, 429, 500, 502, 503, 504]);
+// 529 is Anthropic's "overloaded".
+const RETRYABLE = new Set([0, 408, 429, 500, 502, 503, 504, 529]);
 
 // Per-task call tuning. Text tasks should fail fast (45s) so a stalled request
 // doesn't freeze the app. But "video" means Gemini actually WATCHES a YouTube
@@ -582,33 +609,34 @@ function isModelUnavailable(status, msg) {
 }
 
 // A single request to one model, with a hard timeout.
-async function callOnce(model, body, timeoutMs) {
+async function callOnce(provider, model, body, timeoutMs) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res;
   try {
-    if (hasGeminiKey()) {
-      // Personal key → straight to Gemini.
+    if (provider === "gemini" && hasGeminiKey()) {
+      // Personal Gemini key → straight to Gemini (Claude never goes direct).
       res = await fetch(endpoint(model), {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify(body), signal: ctrl.signal,
       });
     } else {
-      // No personal key → shared-key proxy (gated by account + daily cap).
+      // No personal key (or Claude) → shared-key proxy (gated by account + daily cap).
       const token = await getAuthToken();
       if (!token) { const e = new Error("Sign in to use AI, or add your own free Gemini key in the menu."); e.status = 401; e.capReached = true; throw e; }
       res = await fetch(PROXY_URL, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer " + token },
-        body: JSON.stringify({ model, body }), signal: ctrl.signal,
+        body: JSON.stringify({ provider, model, body }), signal: ctrl.signal,
       });
     }
   } catch (err) {
     if (err && err.capReached) throw err; // our own account error — surface it as-is
     const timedOut = err && err.name === "AbortError";
+    const name = provider === "claude" ? "Claude" : "Gemini";
     const e = new Error(timedOut
-      ? "Gemini is slow right now — retrying…"
-      : "Couldn't reach Google — check your internet connection.");
+      ? `${name} is slow right now — retrying…`
+      : "Couldn't reach the AI service — check your internet connection.");
     e.status = 0;
     throw e;
   } finally {
@@ -620,7 +648,7 @@ async function callOnce(model, body, timeoutMs) {
   const code = data?.error?.code || "";
   // Proxy app-errors carry a user-ready message and shouldn't be retried.
   const appErr = code === "DAILY_CAP" || code === "NOT_APPROVED" || code === "NO_SESSION" || code === "CONFIG";
-  const e = new Error(appErr && raw ? raw : mapError(res.status, raw));
+  const e = new Error(appErr && raw ? raw : mapError(provider, res.status, raw));
   e.status = res.status;
   e.raw = raw;
   if (appErr) e.capReached = true; // stop immediately — trying other models won't help
@@ -633,17 +661,17 @@ async function callOnce(model, body, timeoutMs) {
 
 // One model, retrying transient failures with exponential backoff + jitter.
 // Overload on the free tier is usually brief, so riding it out beats failing.
-async function tryModel(model, body, maxAttempts, timeoutMs) {
+async function tryModel(provider, model, body, maxAttempts, timeoutMs) {
   let lastErr;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
-      return await callOnce(model, body, timeoutMs);
+      return await callOnce(provider, model, body, timeoutMs);
     } catch (e) {
       lastErr = e;
       if (e.perDay) throw e;                 // daily cap on this model — retrying won't help
       if (!RETRYABLE.has(e.status)) throw e; // model-unavailable / bad key / safety — caller decides
       if (attempt < maxAttempts - 1) {
-        status("Gemini's busy — hang tight, I'm retrying…");
+        status("The AI's busy — hang tight, I'm retrying…");
         const backoff = Math.min(6000, 700 * 2 ** attempt) + Math.random() * 400;
         await sleep(backoff);
       }
@@ -655,15 +683,16 @@ async function tryModel(model, body, maxAttempts, timeoutMs) {
 // Call Gemini: hammer the fast, most-available model first (it's the quickest
 // path), then fall back through the chain only when it's truly unavailable or
 // stays overloaded. Normal requests see zero added delay — backoff only on failure.
-async function callGemini(body, tuning) {
+async function callModel(provider, body, tuning) {
   const t = tuning || tuneCall();
-  const nModels = Math.min(t.maxModels, MODEL_CHAIN.length);
+  const chain = modelChain(provider);
+  const nModels = Math.min(t.maxModels, chain.length);
   let lastErr, anyPerDay = false, anyTimeout = false;
   for (let i = 0; i < nModels; i++) {
-    const model = MODEL_CHAIN[i];
+    const model = chain[i];
     const attempts = i === 0 ? t.attemptsPrimary : t.attemptsFallback;
     try {
-      return await tryModel(model, body, attempts, t.timeoutMs);
+      return await tryModel(provider, model, body, attempts, t.timeoutMs);
     } catch (e) {
       lastErr = e;
       if (e.capReached) throw e; // account / shared-cap error — stop, don't try other models
@@ -680,7 +709,9 @@ async function callGemini(body, tuning) {
     throw e;
   }
   if (anyTimeout) {
-    const e = new Error("That took too long to process. If it's a long YouTube video, paste its transcript instead (the box under the link) — it's much faster and handles long videos.");
+    const e = provider === "claude"
+      ? new Error("That took too long to process — try again, or shorten the material a little.")
+      : new Error("That took too long to process. If it's a long YouTube video, paste its transcript instead (the box under the link) — it's much faster and handles long videos.");
     e.status = 0;
     throw e;
   }
@@ -697,6 +728,52 @@ function textFrom(data) {
   return (c.content?.parts || []).map((p) => p.text || "").join("").trim();
 }
 
+// ── Claude (Anthropic Messages API) adapter ───────────────────────────────────
+// Convert one Gemini-shaped part into a Claude content block (or null if Claude
+// can't accept it — audio and YouTube file_data are routed to Gemini upstream, so
+// those shouldn't reach here for a Claude request).
+function partToClaude(p) {
+  if (!p) return null;
+  if (typeof p.text === "string") return p.text.trim() === "" ? null : { type: "text", text: p.text };
+  const d = p.inline_data;
+  if (d && d.data) {
+    const mt = d.mime_type || "";
+    if (mt.startsWith("image/")) return { type: "image", source: { type: "base64", media_type: mt, data: d.data } };
+    if (mt === "application/pdf") return { type: "document", source: { type: "base64", media_type: "application/pdf", data: d.data } };
+  }
+  return null;
+}
+
+// Translate the Gemini request body (built by buildBody) into a Claude Messages
+// request body. The proxy adds `model`; everything else is set here.
+function geminiToClaude(gBody, cfg) {
+  let system = (gBody.system_instruction?.parts || []).map((p) => p.text || "").join("");
+  // Claude has no native JSON mode (Gemini's responseMimeType), so reinforce it in
+  // the prompt. extractJson() still strips any stray fences/prose defensively.
+  if (cfg.json) system += `\n\nCRITICAL OUTPUT FORMAT: Respond with ONLY the JSON described above — no explanation, no markdown code fences, nothing before or after the JSON.`;
+  const messages = [];
+  for (const c of gBody.contents || []) {
+    const content = (c.parts || []).map(partToClaude).filter(Boolean);
+    if (content.length) messages.push({ role: c.role === "model" ? "assistant" : "user", content });
+  }
+  if (!messages.length) messages.push({ role: "user", content: [{ type: "text", text: "Please proceed per the instructions above." }] });
+  if (messages[0].role !== "user") messages.unshift({ role: "user", content: [{ type: "text", text: "Here is my request." }] });
+  // Floor max_tokens so default (adaptive) thinking has room and output isn't truncated.
+  const body = { max_tokens: Math.min(16000, Math.max(cfg.max_tokens || 4096, 8000)), messages };
+  if (system.trim()) body.system = system;
+  return body;
+}
+
+function textFromClaude(data) {
+  if (data?.stop_reason === "refusal") throw new Error("Claude declined to respond to this content.");
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  const text = blocks.filter((b) => b && b.type === "text").map((b) => b.text || "").join("").trim();
+  if (!text) throw new Error("Claude returned no output — try again.");
+  return text;
+}
+
+function parse(provider, data) { return provider === "claude" ? textFromClaude(data) : textFrom(data); }
+
 // Public: run an AI task. Returns Markdown text (notes/lesson/chat) or a parsed
 // array (flashcards/quiz). Throws Error with a friendly .message on failure.
 export async function generate(task, payload) {
@@ -708,10 +785,17 @@ export async function generate(task, payload) {
   const cfg = TASKS[task];
   if (!cfg) throw new Error(`Unknown task: ${task}`);
 
-  const body = buildBody(task, payload, cfg);
-  if (task !== "translate") applyLanguage(body); // translate carries its own target language
-  const data = await callGemini(body, tuneCall(task));
-  const text = textFrom(data);
+  const provider = effectiveProvider(task);
+  const gBody = buildBody(task, payload, cfg);
+  if (task !== "translate") applyLanguage(gBody); // translate carries its own target language
+  // Claude speaks a different request/response shape — convert the Gemini body.
+  const body = provider === "claude" ? geminiToClaude(gBody, cfg) : gBody;
+  let tuning = tuneCall(task);
+  // Claude (Opus, with default thinking) is slower per call than Gemini flash and
+  // runs non-streaming through the proxy — give it more headroom before timing out.
+  if (provider === "claude") tuning = { ...tuning, timeoutMs: Math.max(tuning.timeoutMs, 120_000) };
+  const data = await callModel(provider, body, tuning);
+  const text = parse(provider, data);
 
   if (cfg.json) {
     try { return extractJson(text); }

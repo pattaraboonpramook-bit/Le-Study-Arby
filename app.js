@@ -9,7 +9,7 @@ import {
   listSharedDecks, getSharedDeck, shareDeck, unshareDeck,
   getAccessToken,
 } from "./store.js";
-import { generate, hasGeminiKey, getGeminiKey, setGeminiKey, setTokenProvider, getLang, setLang, onAiStatus, FIELDS } from "./ai.js";
+import { generate, hasGeminiKey, getGeminiKey, setGeminiKey, setTokenProvider, getLang, setLang, getAiProvider, setAiProvider, onAiStatus, FIELDS } from "./ai.js";
 
 // In cloud mode, approved members use a shared-key AI proxy (/api/gemini); the
 // proxy needs the user's session token, so register it. Local mode uses a
@@ -1016,6 +1016,7 @@ function wireTopbar() {
        <div class="divider"></div>
        <button id="menu-key">🔑 ${hasGeminiKey() ? "Change" : "Add"} Gemini key</button>
        <div class="menu-lang"><span>🌐 Language</span><select id="menu-lang-select">${LANGS.map((l) => `<option value="${l.v}"${getLang() === l.v ? " selected" : ""}>${l.n}</option>`).join("")}</select></div>` +
+      (backend === "cloud" ? `<div class="menu-lang"><span>🤖 AI model</span><select id="menu-ai-provider"><option value="gemini"${getAiProvider() === "gemini" ? " selected" : ""}>Gemini (default)</option><option value="claude"${getAiProvider() === "claude" ? " selected" : ""}>Claude</option></select></div>` : "") +
       (pushConfigured() && pushSupported() ? `<button id="menu-push">🔔 Daily reminders</button>` : "") +
       (state.role === "admin" ? `<button id="menu-admin">🛡 Admin panel</button>` : "") +
       `<button id="menu-export">⬇ Back up my notes</button>
@@ -1032,6 +1033,12 @@ function wireTopbar() {
       setLang(langSel.value);
       const name = (LANGS.find((l) => l.v === langSel.value) || {}).n || langSel.value;
       toast(langSel.value === "auto" ? "Language: auto — matches your material" : `Output language: ${name} ✓`, "success");
+      menu.remove();
+    };
+    const provSel = $("#menu-ai-provider");
+    if (provSel) provSel.onchange = () => {
+      setAiProvider(provSel.value);
+      toast(provSel.value === "claude" ? "AI model: Claude ✓ (videos & audio still use Gemini)" : "AI model: Gemini ✓", "success");
       menu.remove();
     };
     const pushBtn = $("#menu-push");
